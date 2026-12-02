@@ -1516,7 +1516,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           {/* === FILTER BAR === */}
           <div className="index-filters">
             <div className="filter-pills">
-              {categoryOptions.map(c=><button key={c} className={category===c?'active':''} onClick={()=>{ setCategory(c); setIndexFilter(c); }}>{c.toUpperCase()}</button>)}
+              {categoryOptions.map(c=><button key={c} className={category===c?'filter-pill active':'filter-pill'} onClick={()=>{ setCategory(c); setIndexFilter(c); }}>{c}</button>)}
             </div>
 
             <select

@@ -346,3 +346,98 @@ button:hover,.btn-black:hover,.btn-ghost:hover,.btn-outline:hover{transform:tran
   background: #f1ece4;
   border-radius: 10px;
 }
+
+/* === FILTER PILLS — Full Index + Home === */
+.index-filters{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  margin:0 0 18px;
+  padding-bottom:14px;
+  border-bottom:2px solid #121212;
+}
+
+.filter-pills, .shop-head .tabs{
+  display:flex;
+  gap:8px;
+  flex-wrap:wrap;
+  align-items:center;
+}
+
+.filter-pill{
+  appearance:none;
+  height:36px;
+  padding:0 16px;
+  border:1.5px solid #121212;
+  background:#FFFCF8;
+  color:#121212;
+  font-family:inherit;
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  border-radius:999px;
+  cursor:pointer;
+  white-space:nowrap;
+  transition:all .15s ease;
+}
+
+.filter-pill:hover{
+  background:#121212;
+  color:#FFFCF8;
+  transform:translateY(-1px);
+}
+
+.filter-pill.active{
+  background:#121212;
+  color:#FFFCF8;
+  box-shadow:3px 3px 0 #C9A87A;
+}
+
+.filter-sort{
+  height:36px;
+  min-width:160px;
+  padding:0 32px 0 14px;
+  border:1.5px solid #121212;
+  background:#FFFCF8;
+  color:#121212;
+  font-family:inherit;
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  border-radius:999px;
+  cursor:pointer;
+  outline:none;
+}
+
+/* Home INDEX header — keep pills on one scrollable row on mobile */
+.shop-head{
+  gap:12px;
+  flex-wrap:wrap;
+}
+.shop-head .tabs{
+  flex:1;
+  min-width:200px;
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  padding-bottom:4px;
+  scrollbar-width:none;
+}
+.shop-head .tabs::-webkit-scrollbar{ display:none; }
+.shop-head .tabs .filter-pill{ flex-shrink:0; }
+
+@media (max-width:640px){
+  .index-filters{ flex-direction:column; align-items:stretch; }
+  .filter-pills{
+    flex-wrap:nowrap;
+    overflow-x:auto;
+    padding-bottom:4px;
+    scrollbar-width:none;
+  }
+  .filter-pills::-webkit-scrollbar{ display:none; }
+  .filter-pills .filter-pill{ flex-shrink:0; }
+  .filter-sort{ width:100%; }
+}
