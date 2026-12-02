@@ -1629,7 +1629,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       <a href='https://www.instagram.com/realurban_cart?mdxt=MTNhdm91Z3Jxb3E2Yw%3D%3D&utm_source=qr'>Stay Updated: Instagram</a>
       </button>
       <button>
-        <img height='20px' width='40px' src='https://img.freepik.com/premium-vector/facebook-logo-vector-icon-logotype-vector-eps_901408-408.jpg?semt=ais_hybrid&w=740&q=80' alt='facebook profile link' />
+        <img height='20px' width='40px' src='https://www.svgrepo.com/show/489934/facebook.svg' alt='facebook profile link' />
       <a href='https://www.facebook.com/profile.php?id=61554440545838'>Stay Updated: facebook</a>
       </button>
     </div>
