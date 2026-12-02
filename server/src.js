@@ -234,8 +234,18 @@ function getTransporter() {
   const port = Number(process.env.SMTP_PORT || 465);
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
-  if (!user || !pass) return null;
-  return nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass } });
+  console.log('[EMAIL] getTransporter - hasUser:', !!user, 'hasPass:', !!pass, 'host:', host, 'port:', port);
+  if (!user || !pass) {
+    console.log('[EMAIL] SMTP NOT configured - SMTP_USER or SMTP_PASS missing in Render');
+    return null;
+  }
+  return nodemailer.createTransport({
+    host, port, secure: port === 465,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
+  });
 }
 
 async function sendDeliveryNoteEmail(order, items) {
