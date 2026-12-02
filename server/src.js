@@ -626,7 +626,7 @@ app.post('/api/reviews', reviewLimiter, auth, wrap(async (req, res) => {
   try {
     const prodName = prod[0].name || `Product #${product_id}`;
     const e = escapeHtml;
-    await sendEmailResend({
+    await sendViaResend({
       to: ADMIN_EMAIL,
       subject: `⭐ New Review - ${String(prodName).replace(/[\r\n]/g, ' ')} (${rating}/5)`,
       html: `<div style="font-family:Arial; max-width:600px; margin:0 auto; border:2px solid #121212;">
