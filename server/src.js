@@ -184,28 +184,45 @@ async function generateDeliveryPdfBuffer(order, items) {
 
 async function sendViaResend({ to, subject, text, html, pdfBuffer, pdfName }) {
   console.log('[EMAIL] trying Resend to:', to, 'from:', FROM_EMAIL, 'hasKey:', !!RESEND_API_KEY);
-  if (!RESEND_API_KEY) {
-    console.log('[EMAIL] FAILED - RESEND_API_KEY is missing in Render');
-    return { ok: false, error: 'RESEND_API_KEY missing' };
+  if (RESEND_API_KEY) {
+    try {
+      const payload = { from: FROM_EMAIL, to: Array.isArray(to) ? to : [to], subject, html: html || text || '', ...(text ? { text } : {}) };
+      if (pdfBuffer) payload.attachments = [{ filename: pdfName || 'delivery-note.pdf', content: pdfBuffer.toString('base64') }];
+      const r = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await r.json().catch(() => ({}));
+      console.log('[EMAIL] Resend response:', r.status, JSON.stringify(data));
+      if (r.ok) return { ok: true, id: data.id };
+      // fall through to SMTP on Resend failure (e.g. 403 test-domain block)
+      console.log('[EMAIL] Resend failed, trying SMTP...');
+    } catch (e) {
+      console.log('[EMAIL] Resend exception, trying SMTP:', e.message);
+    }
+  }
+
+  // SMTP fallback - works for ANY recipient
+  const transporter = getTransporter();
+  if (!transporter) {
+    console.log('[EMAIL] FAILED - no Resend and no SMTP configured');
+    return { ok: false, error: 'No email provider configured' };
   }
   try {
-    const payload = { from: FROM_EMAIL, to: Array.isArray(to) ? to : [to], subject, html: html || text || '', ...(text ? { text } : {}) };
-    if (pdfBuffer) payload.attachments = [{ filename: pdfName || 'delivery-note.pdf', content: pdfBuffer.toString('base64') }];
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+    await transporter.sendMail({
+      from: `"Urban Cart" <${process.env.SMTP_USER}>`,
+      to: Array.isArray(to) ? to.join(',') : to,
+      subject, text, html,
+      ...(pdfBuffer ? { attachments: [{ filename: pdfName || 'delivery-note.pdf', content: pdfBuffer, contentType: 'application/pdf' }] } : {})
     });
-    const data = await r.json().catch(() => ({}));
-    console.log('[EMAIL] Resend response:', r.status, JSON.stringify(data));
-    if (!r.ok) return { ok: false, error: JSON.stringify(data) };
-    return { ok: true, id: data.id };
+    console.log('[EMAIL] Sent via SMTP to:', to);
+    return { ok: true, via: 'smtp' };
   } catch (e) {
-    console.log('[EMAIL] FAILED exception:', e.message);
+    console.log('[EMAIL] SMTP FAILED:', e.message);
     return { ok: false, error: e.message };
   }
 }
-
 
 async function sendEmailResend(toOrObj, subject, html) {
   if (typeof toOrObj === 'object' && toOrObj !== null) return sendViaResend(toOrObj);
@@ -319,18 +336,7 @@ async function sendDeliveryNoteEmail(order, items) {
       console.log(`Delivery note #${order.id} sent via Resend`);
       return { ok: true, via: 'resend' };
     }
-    const transporter = getTransporter();
-    if (!transporter) {
-      console.log('No Resend and no SMTP configured');
-      return { ok: false, reason: resendResult?.error || 'not_configured' };
-    }
-    await transporter.sendMail({
-      from: `"Urban Cart" <${process.env.SMTP_USER}>`,
-      to: ADMIN_EMAIL, subject, text, html,
-      attachments: [{ filename: `DELIVERY-${order.id}.pdf`, content: buffer, contentType: 'application/pdf' }]
-    });
-    console.log(`Delivery note #${order.id} sent via SMTP`);
-    return { ok: true };
+    return { ok: false, reason: resendResult?.error || 'not_configured' };
   } catch (err) {
     console.error('Email send failed', err);
     return { ok: false, reason: err.message };
