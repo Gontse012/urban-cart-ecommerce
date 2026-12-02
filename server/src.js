@@ -189,7 +189,7 @@ async function sendViaResend({ to, subject, text, html, pdfBuffer, pdfName }) {
     return { ok: false, error: 'RESEND_API_KEY missing' };
   }
   try {
-    const payload = { from: FROM_EMAIL, to: Array.isArray(to) ? to : [to], subject, html: html || text || '', text: text || '' };
+    const payload = { from: FROM_EMAIL, to: Array.isArray(to) ? to : [to], subject, html: html || text || '', ...(text ? { text } : {}) };
     if (pdfBuffer) payload.attachments = [{ filename: pdfName || 'delivery-note.pdf', content: pdfBuffer.toString('base64') }];
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -347,17 +347,17 @@ async function restockOrder(orderId) {
 
 // Runs once when an order becomes paid: credit customer, clear their cart, send delivery note
 async function onOrderPaid(orderId) {
+  const [oRows] = await pool.query('SELECT * FROM orders WHERE id=?', [orderId]);
+  if (!oRows.length) return;
+  const o = oRows[0];
   try {
-    const [oRows] = await pool.query('SELECT * FROM orders WHERE id=?', [orderId]);
-    if (!oRows.length) return;
-    const o = oRows[0];
-    if (o.customer_id) {
-      await pool.execute('DELETE FROM carts WHERE user_id=?', [o.customer_id]);
-      await pool.execute('UPDATE customers SET total_spent = total_spent + ? WHERE id=?', [o.total, o.customer_id]);
-    }
     const [iRows] = await pool.query('SELECT oi.*, p.name FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?', [orderId]);
     await sendDeliveryNoteEmail(o, iRows);
-  } catch (e) { console.error('onOrderPaid failed', orderId, e.message); }
+  } catch (e) { console.error('delivery note failed', orderId, e.message); }
+  if (o.customer_id) {
+    try { await pool.execute('DELETE FROM carts WHERE user_id=?', [o.customer_id]); } catch (e) { console.error('clear cart failed', e.message); }
+    try { await pool.execute('UPDATE customers SET total_spent = total_spent + ? WHERE id=?', [o.total, o.customer_id]); } catch (e) { console.error('total_spent failed', e.message); }
+  }
 }
 
 async function markOrderPaid(orderId, pfPaymentId) {
@@ -390,7 +390,7 @@ app.post('/api/payfast/notify', express.urlencoded({ extended: false, limit: '20
     const data = req.body || {};
     const orderId = asId(data.m_payment_id);
     if (!orderId) return;
-    if (data.merchant_id !== process.env.PAYFAST_MERCHANT_ID) return console.warn('ITN merchant mismatch');
+    if (data.merchant_id !== String(process.env.PAYFAST_MERCHANT_ID || '').trim()) return console.warn('ITN merchant mismatch');
     const [rows] = await pool.execute('SELECT id,total,status FROM orders WHERE id=?', [orderId]);
     if (!rows.length) return;
     const check = await verifyPayfastItn({
@@ -887,8 +887,8 @@ app.get('/api/cart/mine', auth, wrap(async (req, res) => {
 app.post('/api/cart', auth, wrap(async (req, res) => {
   const product_id = asId(req.body.product_id || req.body.id);
   let quantity = Number(req.body.quantity || 1);
-  const selected_size = cleanText(req.body.selectedSize || req.body.selected_size || req.body.size, 50);
-  const selected_color = cleanText(req.body.selectedColor || req.body.selected_color || req.body.color, 50);
+  const selected_size = cleanText(req.body.selectedSize || req.body.selected_size || req.query.selected_size || req.query.selectedSize, 50);
+  const selected_color = cleanText(req.body.selectedColor || req.body.selected_color || req.query.selected_color || req.query.selectedColor, 50);
   if (!product_id) return res.status(400).json({ error: 'Invalid product.' });
   if (!Number.isInteger(quantity) || quantity < 1) quantity = 1;
   if (quantity > 99) quantity = 99;
