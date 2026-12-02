@@ -472,12 +472,6 @@ useEffect(()=>{
  useEffect(()=>{api('/products').then((rows)=>{ if(Array.isArray(rows)&&rows.length) setProducts(rows); }).catch(()=>{}).finally(()=>setLoading(false));},[]);
  
  useEffect(()=>{
-  api('/categories').then(rows=>{
-    if(Array.isArray(rows)) setCategories(rows);
-  }).catch(()=>{});
-},[]);
- 
- useEffect(()=>{
    if(user){
      setForm(f=>({...f, full_name: user.name || f.full_name, email: user.email || f.email }));
      api('/orders/mine').then(setOrders).catch((e)=>{
@@ -534,13 +528,6 @@ useEffect(()=>{
   else list.sort((a,b)=>(b.is_bestseller?1:0)-(a.is_bestseller?1:0) || b.id-a.id);
   return list;
  },[products,search,category,indexSort]);
-
-  if(indexSort==='price-low') list.sort((a,b)=>effectivePrice(a)-effectivePrice(b));
-  else if(indexSort==='price-high') list.sort((a,b)=>effectivePrice(b)-effectivePrice(a));
-  else if(indexSort==='name') list.sort((a,b)=>a.name.localeCompare(b.name));
-  else list.sort((a,b)=>(b.is_bestseller?1:0)-(a.is_bestseller?1:0) || b.id-a.id);
-  return list;
- },[products,search,indexFilter,indexSort]);
 
  const count = cart.reduce((s,p)=>s+p.quantity,0), total=cart.reduce((s,p)=>s+effectivePrice(p)*p.quantity,0);  
  const isLephalaleDelivery = form.province === 'LIMPOPO' && ['0555','0556','0557'].includes((form.postal_code || '').trim());
@@ -1598,7 +1585,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             <button className="view-all" onClick={()=>{handleViewEverything()}}>VIEW EVERYTHING <ArrowUpRight size={14}/></button>
           </div>
           {loading&&<div className="loading">LOADING INDEX...</div>}
-          {!loading&&!visible.length&&<div className="empty">NO RESULTS FOR "{search}" <button onClick={()=>{setSearch('');setCategory('All');setIndexFilter('All')}}>CLEAR</button></div>}
+          {!loading&&!visible.length&&<div className="empty">NO RESULTS FOR "{search}" <button onClick={()=>{setSearch('');setCategory('All');setIndexFilter('All');setIndexSort('featured')}}>CLEAR</button></div>}
           <div className="grid">
             {visible.map((p,i)=>
               <article key={p.id} className={p.is_bestseller?"card big":"card"} onClick={()=>openProduct(p)} style={{opacity: isOutOfStock(p)?0.55:1}}>

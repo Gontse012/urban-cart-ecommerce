@@ -444,6 +444,32 @@ async function ensureSchema() {
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`);
 
+  app.post('/api/admin/categories', wrap(async (req, res) => {
+  const name = cleanText(req.body.name, 60);
+  if (!name) return res.status(400).json({ error: 'Category name required' });
+  const [dup] = await pool.execute('SELECT id FROM categories WHERE LOWER(name)=LOWER(?)', [name]);
+  if (dup.length) return res.status(409).json({ error: 'That category already exists' });
+  const [r] = await pool.execute('INSERT INTO categories(name) VALUES(?)', [name]);
+  res.status(201).json({ id: r.insertId, name });
+}));
+
+app.put('/api/admin/categories/:id', wrap(async (req, res) => {
+  const id = asId(req.params.id);
+  const name = cleanText(req.body.name, 60);
+  if (!id || !name) return res.status(400).json({ error: 'Valid id and name required' });
+  const [r] = await pool.execute('UPDATE categories SET name=? WHERE id=?', [name, id]);
+  if (!r.affectedRows) return res.status(404).json({ error: 'Category not found' });
+  res.json({ id, name });
+}));
+
+app.delete('/api/admin/categories/:id', wrap(async (req, res) => {
+  const id = asId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid id' });
+  await pool.execute('UPDATE products SET category_id=NULL WHERE category_id=?', [id]);
+  await pool.execute('DELETE FROM categories WHERE id=?', [id]);
+  res.json({ ok: true });
+}));
+
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS phone_otps (
       id INT AUTO_INCREMENT PRIMARY KEY,
