@@ -341,8 +341,8 @@ async function sendDeliveryNoteEmail(order, items) {
       </table>
     </body>
     </html>`;
-    const resendResult = await sendViaResend({ to: ADMIN_EMAIL, subject, text, html, pdfBuffer: buffer, pdfName: `DELIVERY-${order.id}.pdf` });
-    if (resendResult && resendResult.ok) {
+    const recipients = [ADMIN_EMAIL, order.email].filter(Boolean);
+    const resendResult = await sendViaResend({ to: recipients, subject, text, html, pdfBuffer: buffer, pdfName: `DELIVERY-${order.id}.pdf` });    if (resendResult && resendResult.ok) {
       console.log(`Delivery note #${order.id} sent via Resend`);
       return { ok: true, via: 'resend' };
     }
