@@ -362,11 +362,26 @@ async function restockOrder(orderId) {
 }
 
 async function sendDeliveryOnce(orderId) {
-  const [claim] = await pool.execute('UPDATE orders SET delivery_email_sent=1 WHERE id=? AND delivery_email_sent=0', [orderId]);
-  if (!claim.affectedRows) return { skipped: true };           // already sent
   const [oRows] = await pool.query('SELECT * FROM orders WHERE id=?', [orderId]);
-  const [iRows] = await pool.query('SELECT oi.*, p.name FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?', [orderId]);
-  const result = await sendDeliveryNoteEmail(oRows[0], iRows);
+  const order = oRows[0];
+  if (!order) return { skipped: true };
+
+  // HARD RULE: delivery note only after a successful transaction
+  const isPaid = order.payment_status === 'paid' ||
+    ['paid', 'processing', 'shipped', 'delivered'].includes(order.status);
+  if (!isPaid) return { skipped: true, reason: 'not_paid' };
+
+  const [claim] = await pool.execute(
+    'UPDATE orders SET delivery_email_sent=1 WHERE id=? AND delivery_email_sent=0',
+    [orderId]
+  );
+  if (!claim.affectedRows) return { skipped: true }; // already sent
+
+  const [iRows] = await pool.query(
+    'SELECT oi.*, p.name FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?',
+    [orderId]
+  );
+  const result = await sendDeliveryNoteEmail(order, iRows);
   if (!result.ok) await pool.execute('UPDATE orders SET delivery_email_sent=0 WHERE id=?', [orderId]); // allow a retry
   return result;
 }
@@ -387,7 +402,15 @@ async function markOrderPaid(orderId, pfPaymentId) {
   const [r] = await pool.execute(
     "UPDATE orders SET payment_status='paid', status='paid', delivery_status='Paid - Processing', payment_method='PayFast', payfast_id=? WHERE id=? AND status='pending'",
     [pfPaymentId ? String(pfPaymentId).slice(0, 100) : null, orderId]);
-
+    if (rows[0]?.status === 'paid') {
+  // Duplicate ITN - order already paid, but make SURE cart is empty
+  // AND make sure the delivery note went out
+      if (rows[0].customer_id) {
+        await pool.execute('DELETE FROM carts WHERE user_id=?', [rows[0].customer_id]);
+      }
+      try { await sendDeliveryOnce(orderId); } catch (e) { console.error('delivery note retry failed', orderId, e.message); }
+      return;
+    }
     if (r.affectedRows) return onOrderPaid(orderId);
     const [rows] = await pool.query('SELECT status, customer_id FROM orders WHERE id=?', [orderId]);
     if (rows[0]?.status === 'paid') {
@@ -1415,8 +1438,8 @@ const passphrase = String(process.env.PAYFAST_PASSPHRASE || '').trim();
   const pfData = {
     merchant_id: merchantId,
     merchant_key: merchantKey,
-    return_url: `${FRONTEND_URL}/?payment=return&order=${order.id}`,
-    cancel_url: `${FRONTEND_URL}/?payment=cancel&order=${order.id}`,
+    return_url: `${FRONTEND_URL}/?payment=return&orderId=${order.id}`,
+    cancel_url: `${FRONTEND_URL}/?payment=cancel&orderId=${order.id}`,
     notify_url: `${apiUrl}/api/payfast/notify`,
     name_first: String(fullName).split(' ')[0].slice(0, 100) || 'Customer',
     name_last: String(fullName).split(' ').slice(1).join(' ').slice(0, 100) || 'Customer',
