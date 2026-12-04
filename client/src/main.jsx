@@ -165,7 +165,7 @@ function printDoc(html){
 }
 
 function App(){
- const [products,setProducts]=useState(fallbackProducts),[category,setCategory]=useState('All'),[search,setSearch]=useState(''),[cart,setCart]=useState([]),[cartOpen,setCartOpen]=useState(false),[checkoutOpen,setCheckoutOpen]=useState(false),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[menuOpen,setMenuOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[authMode,setAuthMode]=useState('login'),[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('uc_user')||'null')),[orders,setOrders]=useState([]),[adminOpen,setAdminOpen]=useState(false),[adminOrders,setAdminOrders]=useState([]),[adminUsers,setAdminUsers]=useState([]),[busy,setBusy]=useState(false),[selectedProduct,setSelectedProduct]=useState(null),[showAll,setShowAll]=useState(false);
+ const [products,setProducts]=useState([]),[category,setCategory]=useState('All'),[search,setSearch]=useState(''),[cart,setCart]=useState([]),[cartOpen,setCartOpen]=useState(false),[checkoutOpen,setCheckoutOpen]=useState(false),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[menuOpen,setMenuOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[authMode,setAuthMode]=useState('login'),[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('uc_user')||'null')),[orders,setOrders]=useState([]),[adminOpen,setAdminOpen]=useState(false),[adminOrders,setAdminOrders]=useState([]),[adminUsers,setAdminUsers]=useState([]),[busy,setBusy]=useState(false),[selectedProduct,setSelectedProduct]=useState(null),[showAll,setShowAll]=useState(false);
  const [returnToFullIndex,setReturnToFullIndex]=useState(false);
  const [activeTab,setActiveTab]=useState('shop');
  const [searchOpen,setSearchOpen]=useState(false);
@@ -435,7 +435,6 @@ useEffect(()=>{
 
     // ✅ PayFast only sends you to return_url AFTER success.
     // Clear NOW - don't wait 20s for ITN.
-    setNotice(`Payment successful! Order #${orderId} confirmed. Thank you!`);
     clearCart();
     localStorage.removeItem('uc_cart_backup');
     localStorage.removeItem('lastOrderId');
