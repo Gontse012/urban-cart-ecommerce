@@ -8,16 +8,6 @@ const RAW = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\
 const API = RAW.includes('/api') ? RAW : RAW + '/api';
 const API_URL = API;
 
-const fallbackProducts = [
- {id:1,name:'Studio Wireless Headphones',category:'Tech',description:'Immersive sound, comfortable fit and all-day battery life.',price:1299,sale_price:999,on_sale:true,image_url:'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=900&q=85',stock:25,is_active:true},
- {id:2,name:'Minimal Desk Lamp',category:'Home',description:'Warm, modern lamp for workspace.',price:649,image_url:'https://images.unsplash.com/photo-1507473885765-e6ed057f782c?auto=format&fit=crop&w=900&q=85',stock:18,is_active:true},
- {id:3,name:'Everyday Canvas Backpack',category:'Lifestyle',description:'Durable everyday backpack.',price:899,image_url:'https://images.unsplash.com/photo-1553062407-98eeb64c6a62?auto=format&fit=crop&w=900&q=85',stock:0,is_active:true},
- {id:4,name:'Classic Sunglasses',category:'Accessories',description:'Timeless frames.',price:499,image_url:'https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=format&fit=crop&w=900&q=85',stock:30,is_active:true},
- {id:5,name:'Smart Watch',category:'Tech',description:'Track activity.',price:1599,image_url:'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=900&q=85',stock:12,is_active:true},
- {id:6,name:'Ceramic Coffee Set',category:'Home',description:'Ceramic set.',price:379,image_url:'https://images.unsplash.com/photo-1514228742587-6b1558fcca3d?auto=format&fit=crop&w=900&q=85',stock:16,is_active:true},
- {id:7,name:'Everyday Sneakers',category:'Lifestyle',description:'Comfort sneakers.',price:1099,image_url:'https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=900&q=85',stock:14,is_active:true},
- {id:8,name:'Reusable Travel Bottle',category:'Accessories',description:'Reusable bottle.',price:249,image_url:'https://images.unsplash.com/photo-1602143407151-7111542de6e8?auto=format&fit=crop&w=900&q=85',stock:40,is_active:true}
-];
 const sortByDateDesc = (a,b) => new Date(b.created_at) - new Date(a.created_at);
 const fmt = n => new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR',maximumFractionDigits:2}).format(Number(n||0));
 const PROVINCES = ['LIMPOPO','GAUTENG','WESTERN CAPE','EASTERN CAPE','KWAZULU-NATAL','FREE STATE','MPUMALANGA','NORTH WEST','NORTHERN CAPE'];
@@ -261,24 +251,47 @@ const [editingCatId, setEditingCatId] = useState(null);
 
 useEffect(()=>{ loadCategories(); },[]);
 
-useEffect(()=>{
+useEffect(() => {
   const params = new URLSearchParams(window.location.search);
-  if(params.get('payment') === 'return'){
+
+  if (params.get('payment') === 'return') {
     setCart([]);
     setCartLoaded(true);
+
+    // Order id comes back on the return URL, e.g. ?payment=return&orderId=123
+    const orderId = params.get('orderId') || params.get('order_id') || params.get('order');
+
+    if (!orderId) {
+      setNotice('Order received. Check TRACK ORDER for its status.');
+      return;
+    }
+
+    setNotice('Confirming your payment...');
+    setBusy(true);
+    (async () => {
+      try {
+        const r = await api(`/orders/${orderId}/payment-return`, { method: 'POST' });
+        setNotice(r.paid
+          ? `Payment confirmed! Order #${orderId} received. Thank you!`
+          : `Order #${orderId}: PayFast hasn't confirmed your payment yet. Check TRACK ORDER in a minute.`);
+      } catch (e) {
+        if (e.message !== 'SESSION_EXPIRED') setNotice(`Order #${orderId} received. Check TRACK ORDER for its status.`);
+      } finally { setBusy(false); loadTracking(); }
+    })();
     return;
   }
+
   const key = getCartKey(user);
-  try{
+  try {
     const saved = JSON.parse(localStorage.getItem(key) || '[]');
     setCart(Array.isArray(saved) ? saved : []);
-  }catch{ setCart([]); }
+  } catch { setCart([]); }
 
-  if(user){
-    api('/cart/mine').then(dbRows=>{
-      if(Array.isArray(dbRows) && dbRows.length){
+  if (user) {
+    api('/cart/mine').then(dbRows => {
+      if (Array.isArray(dbRows) && dbRows.length) {
         // ✅ normalise size/colour + merge duplicate DB rows
-        const mapped = dedupeCart(dbRows.map(r=>({
+        const mapped = dedupeCart(dbRows.map(r => ({
           id: r.product_id,
           product_id: r.product_id,
           quantity: r.quantity,
@@ -299,30 +312,30 @@ useEffect(()=>{
         })));
         setCart(mapped);
         localStorage.setItem(key, JSON.stringify(mapped));
-      } else if(Array.isArray(dbRows)){
+      } else if (Array.isArray(dbRows)) {
         // the server bag is empty (cleared after payment): trust it
         setCart([]);
         localStorage.setItem(key, '[]');
       }
       setCartLoaded(true);
-    }).catch(()=>{
+    }).catch(() => {
       // Keep the local bag - don't wipe it on 401 / network error
       // ✅ also dedupe the local bag, so refresh doesn't stack it
-      try{
+      try {
         const saved = JSON.parse(localStorage.getItem(key) || '[]');
         setCart(dedupeCart(saved));
-      }catch{}
+      } catch {}
       setCartLoaded(true);
     });
   } else {
     // ✅ guest: dedupe local bag too
-    try{
+    try {
       const saved = JSON.parse(localStorage.getItem(key) || '[]');
       setCart(dedupeCart(saved));
-    }catch{ setCart([]); }
+    } catch { setCart([]); }
     setCartLoaded(true);
   }
-},[user]);
+}, [user]);
 
   useEffect(()=>{
     if(!user) return;

@@ -361,15 +361,22 @@ async function restockOrder(orderId) {
   }
 }
 
+async function sendDeliveryOnce(orderId) {
+  const [claim] = await pool.execute('UPDATE orders SET delivery_email_sent=1 WHERE id=? AND delivery_email_sent=0', [orderId]);
+  if (!claim.affectedRows) return { skipped: true };           // already sent
+  const [oRows] = await pool.query('SELECT * FROM orders WHERE id=?', [orderId]);
+  const [iRows] = await pool.query('SELECT oi.*, p.name FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?', [orderId]);
+  const result = await sendDeliveryNoteEmail(oRows[0], iRows);
+  if (!result.ok) await pool.execute('UPDATE orders SET delivery_email_sent=0 WHERE id=?', [orderId]); // allow a retry
+  return result;
+}
+
 // Runs once when an order becomes paid: credit customer, clear their cart, send delivery note
 async function onOrderPaid(orderId) {
   const [oRows] = await pool.query('SELECT * FROM orders WHERE id=?', [orderId]);
   if (!oRows.length) return;
   const o = oRows[0];
-  try {
-    const [iRows] = await pool.query('SELECT oi.*, p.name FROM order_items oi JOIN products p ON p.id=oi.product_id WHERE oi.order_id=?', [orderId]);
-    await sendDeliveryNoteEmail(o, iRows);
-  } catch (e) { console.error('delivery note failed', orderId, e.message); }
+    try { await sendDeliveryOnce(orderId); } catch (e) { console.error('delivery note failed', orderId, e.message); }
   if (o.customer_id) {
     try { await pool.execute('DELETE FROM carts WHERE user_id=?', [o.customer_id]); } catch (e) { console.error('clear cart failed', e.message); }
     try { await pool.execute('UPDATE customers SET total_spent = total_spent + ? WHERE id=?', [o.total, o.customer_id]); } catch (e) { console.error('total_spent failed', e.message); }
@@ -581,7 +588,9 @@ app.delete('/api/admin/categories/:id', wrap(async (req, res) => {
       'ADD COLUMN refunded_at TIMESTAMP NULL',
       'ADD COLUMN delivery_fee DECIMAL(10,2) DEFAULT 0',
       'ADD COLUMN payment_method VARCHAR(50) NULL',
-      'ADD COLUMN payfast_id VARCHAR(100) NULL'
+      'ADD COLUMN payfast_id VARCHAR(100) NULL',
+      'ADD COLUMN delivery_email_sent TINYINT(1) NOT NULL DEFAULT 0',
+      'ADD COLUMN return_notice_sent TINYINT(1) NOT NULL DEFAULT 0'
     ];
     for (const c of orderAlters) { try { await pool.query(`ALTER TABLE orders ${c}`); } catch {} }
     console.log('Schema migration done');
@@ -1056,6 +1065,34 @@ app.post('/api/orders/:id/cancel', auth, wrap(async (req, res) => {
   if (!r.affectedRows) return res.status(400).json({ error: 'Cannot cancel a paid/shipped order' });
   await restockOrder(orderId);
   res.json({ message: 'Order cancelled' });
+}));
+
+app.post('/api/orders/:id/payment-return', auth, wrap(async (req, res) => {
+  const id = asId(req.params.id);
+  if (!id) return res.status(400).json({ error: 'Invalid order' });
+  const PAID = ['paid', 'processing', 'shipped', 'delivered'];
+  let order;
+  for (let i = 0; i < 8; i++) {                                  // wait up to ~16s for PayFast's notification
+    const [rows] = await pool.query('SELECT * FROM orders WHERE id=? AND customer_id=?', [id, req.user.id]);
+    if (!rows.length) return res.status(404).json({ error: 'Order not found' });
+    order = rows[0];
+    if (order.payment_status === 'paid' || PAID.includes(order.status)) break;
+    if (['cancelled', 'failed', 'refunded'].includes(order.status)) return res.json({ paid: false, status: order.status });
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  if (order.payment_status === 'paid' || PAID.includes(order.status)) {
+    await sendDeliveryOnce(order.id);
+    return res.json({ paid: true });
+  }
+  const [c] = await pool.execute('UPDATE orders SET return_notice_sent=1 WHERE id=? AND return_notice_sent=0', [order.id]);
+  if (c.affectedRows) {
+    await sendViaResend({
+      to: ADMIN_EMAIL,
+      subject: `⚠️ Order #${order.id} - customer returned from PayFast, payment NOT yet confirmed`,
+      html: `<p>${escapeHtml(order.customer_name || order.full_name)} returned from PayFast for order <b>#${escapeHtml(order.id)}</b> (R${Number(order.total).toFixed(2)}), but PayFast has not confirmed the payment to the server.</p><p>Check your PayFast dashboard. If it shows as paid, set the order to PAID in Admin (that sends the delivery note).</p>`
+    });
+  }
+  res.json({ paid: false, status: order.status });
 }));
 
 // Only the signed-in customer's own orders (no email matching: unverified emails must not grant access)

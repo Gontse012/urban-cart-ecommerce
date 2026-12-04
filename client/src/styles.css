@@ -440,3 +440,14 @@ button:hover,.btn-black:hover,.btn-ghost:hover,.btn-outline:hover{transform:tran
   .filter-pills .filter-pill{ flex-shrink:0; }
   .filter-sort{ width:100%; }
 }
+
+/* ===== SPACE UNDER FILTERS - FULL INDEX ===== */
+.index-filters{
+  margin-bottom: 32px !important;
+  padding-bottom: 18px !important;
+}
+
+/* Space between the filters row and the product grid */
+.index-filters + .grid{
+  margin-top: 8px !important;
+}
