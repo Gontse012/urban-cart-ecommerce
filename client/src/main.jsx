@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback, useId } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Search, ShoppingBag, ArrowUpRight, Plus, Minus, X, Menu, Check, ShieldCheck, Truck, RotateCcw, PackageCheck, UserRound, MapPin, Clock, FileText, AlertTriangle, Bell, Tag, Ban, MessageCircle, Printer, TrendingUp, DollarSign, Users, Crown, Eye, Archive, Strikethrough } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { Search, ShoppingBag, ArrowUpRight, Plus, Minus, X, Menu, Check, ShieldCheck, Truck, RotateCcw, PackageCheck, UserRound, MapPin, Clock, FileText, AlertTriangle, Bell, Tag, Ban, MessageCircle, Printer, TrendingUp, DollarSign, Users, Crown, Eye, Archive, Strikethrough, MoreHorizontal } from 'lucide-react';
 import './styles.css';
 import { FreeDeliveryBar, TrackProgress, TopLoader, RedirectOverlay } from './ProgressBars.jsx';
 
@@ -164,6 +165,220 @@ function printDoc(html){
   setTimeout(()=>w.print(), 400);
 }
 
+/* =====================================================================
+   CRAFT PACK - interaction components (from the two reels)
+   Reel 1: toggle squash, hold to confirm, magnetic button, tap pill glide,
+           skeleton handoff, button to progress, origin-aware menu,
+           search expand, velocity tilt, liquid heart
+   Reel 2: pulse to confirm, expand the same element, crossfade icons w blur,
+           rubber band past the edge, reveal with masks, stage the focus,
+           frequency of use, Fitts's law, Hick's law, Doherty threshold
+   ===================================================================== */
+
+// Toggle squash - the knob stretches while pressed, then springs across
+function Toggle({checked, onChange, label}){
+  return (
+    <button type="button" role="switch" aria-checked={!!checked} aria-label={label}
+      className={`squash-toggle ${checked?'on':''}`} onClick={()=>onChange(!checked)}>
+      <span className="squash-knob"/>
+    </button>
+  );
+}
+
+// Hold to confirm - destructive actions need a deliberate press, no confirm() popup
+function HoldButton({onConfirm, children, className='', style, duration=900, disabled=false}){
+  const [p,setP] = useState(0);
+  const raf = useRef(0);
+  const startAt = useRef(0);
+  const done = useRef(false);
+  useEffect(()=>()=>cancelAnimationFrame(raf.current),[]);
+  const tick = (t)=>{
+    if(!startAt.current) startAt.current = t;
+    const v = Math.min((t - startAt.current) / duration, 1);
+    setP(v);
+    if(v >= 1){
+      done.current = true;
+      onConfirm();
+      setTimeout(()=>{ done.current = false; setP(0); }, 350);
+    } else {
+      raf.current = requestAnimationFrame(tick);
+    }
+  };
+  const begin = ()=>{
+    if(disabled || done.current) return;
+    cancelAnimationFrame(raf.current);
+    startAt.current = 0;
+    raf.current = requestAnimationFrame(tick);
+  };
+  const stop = ()=>{
+    cancelAnimationFrame(raf.current);
+    startAt.current = 0;
+    if(!done.current) setP(0);
+  };
+  return (
+    <button type="button" disabled={disabled} title="Press and hold"
+      className={`hold-btn ${className}`} style={style}
+      onPointerDown={begin} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
+      onKeyDown={e=>{ if((e.key==='Enter'||e.key===' ') && !e.repeat){ e.preventDefault(); begin(); } }}
+      onKeyUp={e=>{ if(e.key==='Enter'||e.key===' ') stop(); }}
+      onContextMenu={e=>e.preventDefault()}>
+      <span className="hold-fill" style={{transform:`scaleX(${p})`}}/>
+      <span className="hold-label">{p>0 && p<1 ? 'KEEP HOLDING…' : children}</span>
+    </button>
+  );
+}
+
+// Tap pill glide - one highlight slides between the filter pills
+function PillGlide({options, value, onChange, className='filter-pills'}){
+  const ref = useRef(null);
+  const [g,setG] = useState({x:0,y:0,w:0,h:0,ready:false});
+  const key = options.join('|');
+  const measure = useCallback(()=>{
+    const el = ref.current?.querySelector('.filter-pill.active');
+    if(el) setG({x:el.offsetLeft, y:el.offsetTop, w:el.offsetWidth, h:el.offsetHeight, ready:true});
+  },[]);
+  useLayoutEffect(()=>{ measure(); },[value,key,measure]);
+  useEffect(()=>{
+    window.addEventListener('resize',measure);
+    document.fonts?.ready?.then(measure);
+    return ()=>window.removeEventListener('resize',measure);
+  },[measure]);
+  return (
+    <div ref={ref} className={`${className} glide-wrap ${g.ready?'ready':''}`}>
+      {g.ready && <span className="glide" style={{transform:`translate(${g.x}px,${g.y}px)`, width:g.w, height:g.h}}/>}
+      {options.map(c=><button key={c} className={value===c?'filter-pill active':'filter-pill'} onClick={()=>onChange(c)}>{c}</button>)}
+    </div>
+  );
+}
+
+// Crossfade icons with blur - two icons share one spot
+function IconSwap({a, b, swapped}){
+  return (
+    <span className="icon-swap">
+      <span className={`icon-a ${swapped?'out':''}`}>{a}</span>
+      <span className={`icon-b ${swapped?'in':''}`}>{b}</span>
+    </span>
+  );
+}
+
+// Liquid heart - fills like water, with a wave on the surface
+const HEART_PATH = 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z';
+function HeartButton({active, onToggle, size=18, className=''}){
+  const id = 'h' + useId().replace(/[^a-zA-Z0-9]/g,'');
+  return (
+    <button type="button" aria-pressed={active} aria-label={active?'Remove from saved':'Save for later'}
+      className={`heart-btn ${active?'on':''} ${className}`}
+      onClick={e=>{ e.stopPropagation(); onToggle(); }}>
+      <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+        <defs><clipPath id={id}><path d={HEART_PATH}/></clipPath></defs>
+        <g clipPath={`url(#${id})`}>
+          <g className="heart-liquid">
+            <path className="wave" d="M-24 0 q6 -3 12 0 t12 0 t12 0 t12 0 t12 0 t12 0 V30 H-24 Z"/>
+          </g>
+        </g>
+        <path d={HEART_PATH} className="heart-outline"/>
+      </svg>
+    </button>
+  );
+}
+
+// Hick's law - fewer choices up front, the rest one tap away
+function MoreMenu({children}){
+  const [open,setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="btn-ghost" style={{height:32, fontSize:10}} aria-expanded={open} onClick={()=>setOpen(o=>!o)}>
+        <MoreHorizontal size={12}/> {open ? 'LESS' : 'MORE'}
+      </button>
+      <div className={`more-inline ${open?'open':''}`}><div>{children}</div></div>
+    </>
+  );
+}
+
+// Skeleton handoff - same shape as a real card, so content swaps in without a jump
+function SkeletonCard(){
+  return (
+    <article className="card skeleton-card" aria-hidden="true">
+      <div className="card-img sk"/>
+      <div className="card-info">
+        <div style={{flex:1}}><div className="sk-line" style={{width:'70%'}}/><div className="sk-line" style={{width:'40%', marginTop:8}}/></div>
+        <div className="sk-line" style={{width:46}}/>
+      </div>
+    </article>
+  );
+}
+
+// Global pointer effects: origin-aware modals, velocity tilt, magnetic buttons, rubber band
+function useCraftEffects(){
+  useEffect(()=>{
+    const root = document.documentElement;
+    const fine = window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    // Origin-aware: modals grow from where you tapped
+    const onDown = e=>{ root.style.setProperty('--ox', e.clientX+'px'); root.style.setProperty('--oy', e.clientY+'px'); };
+    window.addEventListener('pointerdown', onDown, true);
+
+    let tiltEl = null;
+    let last = {x:0, t:0};
+    const resetTilt = el=>{ el.style.removeProperty('--rx'); el.style.removeProperty('--ry'); };
+    const onMove = e=>{
+      if(!fine || reduce || e.pointerType !== 'mouse') return;
+
+      // Velocity tilt: lean with the pointer's position and how fast it's moving
+      const card = e.target.closest?.('.grid .card:not(.skeleton-card)');
+      if(tiltEl && tiltEl !== card) resetTilt(tiltEl);
+      tiltEl = card || null;
+      if(card){
+        const r = card.getBoundingClientRect();
+        const px = (e.clientX - r.left) / r.width - .5;
+        const py = (e.clientY - r.top) / r.height - .5;
+        const now = performance.now();
+        const vx = (e.clientX - last.x) / Math.max(now - last.t, 16);
+        last = {x:e.clientX, t:now};
+        const lean = Math.max(-6, Math.min(6, vx * 5));
+        card.style.setProperty('--rx', (-py * 6).toFixed(2) + 'deg');
+        card.style.setProperty('--ry', (px * 8 + lean).toFixed(2) + 'deg');
+      }
+
+      // Magnetic buttons: pulled a few pixels toward the pointer when near
+      document.querySelectorAll('.magnetic').forEach(el=>{
+        const r = el.getBoundingClientRect();
+        const dx = e.clientX - (r.left + r.width/2);
+        const dy = e.clientY - (r.top + r.height/2);
+        const near = Math.hypot(dx, dy) < Math.max(r.width, r.height) * .75 + 30;
+        el.style.setProperty('--mx', near ? Math.max(-10, Math.min(10, dx * .18)) + 'px' : '0px');
+        el.style.setProperty('--my', near ? Math.max(-8, Math.min(8, dy * .22)) + 'px' : '0px');
+      });
+    };
+    window.addEventListener('pointermove', onMove, {passive:true});
+
+    // Rubber band: pull past the end of a list, it stretches and springs back
+    const timers = new WeakMap();
+    const onWheel = e=>{
+      const el = e.target.closest?.('[data-rubber]');
+      if(!el || reduce) return;
+      if(el.scrollHeight <= el.clientHeight + 1) return;
+      const atTop = el.scrollTop <= 0 && e.deltaY < 0;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1 && e.deltaY > 0;
+      if(!atTop && !atBottom) return;
+      el.classList.remove('rb-release');
+      const cur = parseFloat(el.style.getPropertyValue('--rb')) || 0;
+      const next = Math.max(-46, Math.min(46, cur - e.deltaY * .22 * (1 - Math.abs(cur) / 56)));
+      el.style.setProperty('--rb', next + 'px');
+      clearTimeout(timers.get(el));
+      timers.set(el, setTimeout(()=>{ el.classList.add('rb-release'); el.style.setProperty('--rb','0px'); }, 110));
+    };
+    window.addEventListener('wheel', onWheel, {passive:true});
+
+    return ()=>{
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('wheel', onWheel);
+    };
+  },[]);
+}
+
 function App(){
  const [products,setProducts]=useState([]),[category,setCategory]=useState('All'),[search,setSearch]=useState(''),[cart,setCart]=useState([]),[cartOpen,setCartOpen]=useState(false),[checkoutOpen,setCheckoutOpen]=useState(false),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[menuOpen,setMenuOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[authMode,setAuthMode]=useState('login'),[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('uc_user')||'null')),[orders,setOrders]=useState([]),[adminOpen,setAdminOpen]=useState(false),[adminOrders,setAdminOrders]=useState([]),[adminUsers,setAdminUsers]=useState([]),[busy,setBusy]=useState(false),[selectedProduct,setSelectedProduct]=useState(null),[showAll,setShowAll]=useState(false);
  const [returnToFullIndex,setReturnToFullIndex]=useState(false);
@@ -221,6 +436,14 @@ const [editingCatId, setEditingCatId] = useState(null);
  const [selectedColor, setSelectedColor] = useState('');
  const [variantError, setVariantError] = useState('');
  const [cookieConsent, setCookieConsent] = useState(() => localStorage.getItem('uc_cookie_consent') === 'yes');
+
+ // === CRAFT PACK state ===
+ const [wishlist, setWishlist] = useState(()=>{ try{ return JSON.parse(localStorage.getItem('uc_wishlist')||'[]'); }catch{ return []; } });
+ const [savedOnly, setSavedOnly] = useState(false);
+ const [justAdded, setJustAdded] = useState(null);          // pulse to confirm
+ const reviewCache = useRef({});                             // Doherty: warm reviews before the click
+ const cartOpens = useRef((()=>{ try{ return Number(sessionStorage.getItem('uc_cart_opens')||0); }catch{ return 0; } })()); // frequency of use
+ useCraftEffects();
 
  // === FIX A: Forgot password states ===
  const [forgotOpen,setForgotOpen]=useState(false);
@@ -532,6 +755,7 @@ useEffect(()=>{
  const visibleAll = useMemo(()=>{
   let list = products.filter(p =>
     (category==='All' || (p.category||'').toLowerCase()===category.toLowerCase()) &&
+    (!savedOnly || wishlist.includes(p.id)) &&
     `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(search.toLowerCase())
   );
   if(indexSort==='price-low') list.sort((a,b)=>effectivePrice(a)-effectivePrice(b));
@@ -539,7 +763,7 @@ useEffect(()=>{
   else if(indexSort==='name') list.sort((a,b)=>a.name.localeCompare(b.name));
   else list.sort((a,b)=>(b.is_bestseller?1:0)-(a.is_bestseller?1:0) || b.id-a.id);
   return list;
- },[products,search,category,indexSort]);
+ },[products,search,category,indexSort,savedOnly,wishlist]);
 
  const count = cart.reduce((s,p)=>s+p.quantity,0), total=cart.reduce((s,p)=>s+effectivePrice(p)*p.quantity,0);  
  const isLephalaleDelivery = form.province === 'LIMPOPO' && ['0555','0556','0557'].includes((form.postal_code || '').trim());
@@ -547,6 +771,10 @@ useEffect(()=>{
  const grandTotal = total + deliveryFee;  
  const setField=(k,v)=>{setForm(f=>({...f,[k]:v})); setCheckoutError(''); };
  const hasOrders = trackingOrders.length > 0 || orders.length > 0;
+
+ // Stage the focus: when a modal or drawer is open, the page behind steps back
+ // (lightbox is excluded - it lives inside <main> and must stay fixed to the screen)
+ const staged = cartOpen || checkoutOpen || accountOpen || adminOpen || showTerms || forgotOpen || resetOpen;
 
  const analytics = useMemo(()=>{
    const todayStr = new Date().toISOString().slice(0,10);
@@ -576,6 +804,26 @@ useEffect(()=>{
    return {todayRev, monthRev, totalRev, pending, failed, best, totalOrders: adminOrders.length};
   },[adminOrders]);
 
+// Frequency of use: the more someone opens the bag, the less it animates
+function openCart(){
+  cartOpens.current += 1;
+  try{ sessionStorage.setItem('uc_cart_opens', String(cartOpens.current)); }catch{}
+  setCartOpen(true);
+}
+
+function toggleWish(p){
+  const next = wishlist.includes(p.id) ? wishlist.filter(x=>x!==p.id) : [...wishlist, p.id];
+  setWishlist(next);
+  try{ localStorage.setItem('uc_wishlist', JSON.stringify(next)); }catch{}
+}
+
+// Doherty threshold: start loading reviews the moment a card is hovered or touched
+function prefetchReviews(p){
+  if(reviewCache.current[p.id] !== undefined) return;
+  reviewCache.current[p.id] = null;
+  api(`/products/${p.id}/reviews`).then(r=>{ reviewCache.current[p.id] = Array.isArray(r) ? r : []; }).catch(()=>{ delete reviewCache.current[p.id]; });
+}
+
 async function add(p){
     const size = p.selectedSize || selectedSize || '';
     const color = p.selectedColor || selectedColor || '';
@@ -602,6 +850,10 @@ async function add(p){
       const found=old.find(x=>x.id===p.id && (x.selectedSize||'')===size && (x.selectedColor||'')===color);
       return found ? old.map(x=>x.id===p.id && (x.selectedSize||'')===size && (x.selectedColor||'')===color ? {...x, quantity:Math.min(x.quantity+1,99)} : x) : [...old,{...p, price: effectivePrice(p), original_price: p.price, quantity:1, selectedSize:size, selectedColor:color}];
     });
+
+    // Pulse to confirm: the button itself says "added" for a moment
+    setJustAdded(p.id);
+    setTimeout(()=>setJustAdded(cur=>cur===p.id?null:cur), 1400);
 
     // SUCCESS goes to notice, ERROR goes to variantError - never mix them
     setNotice(`${p.name} ${size ? `(Size ${size})` : ''} ${color ? `(${color})` : ''} added to bag`);
@@ -689,23 +941,41 @@ async function clearCart(){
   if(user){ try{ await api('/cart', { method:'DELETE' }); }catch{} }
 }
 
-function openProduct(p){
-  // ALWAYS go back to Full Index on CLOSE
-  setReturnToFullIndex(true);
-  setSelectedProduct(p); 
-  setGalleryIndex(0);
-  // REMOVED: setShowAll(false) - this was the bug that sent you to Home
-  setVariantError('');
-  setSelectedSize(''); // reset every time you open a product
-  setActiveTab('shop');
-  window.scrollTo({top:0, behavior:'smooth'}); 
-  // REVIEWS - load when product opens
-  setReviews([]); 
-  setSelectedColor('');
-  setReviewComment(''); 
-  setReviewRating(5); 
-  setReviewMsg('');
-  api(`/products/${p.id}/reviews`).then(setReviews).catch(()=>setReviews([]));
+// Expand the same element: the card photo grows into the product photo (View Transitions API)
+function openProduct(p, ev){
+  const img = ev?.currentTarget?.querySelector?.('.card-img img');
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const canVT = typeof document.startViewTransition === 'function' && img && !reduce;
+
+  const apply = ()=>{
+    // ALWAYS go back to Full Index on CLOSE
+    setReturnToFullIndex(true);
+    setSelectedProduct(p);
+    setGalleryIndex(0);
+    // REMOVED: setShowAll(false) - this was the bug that sent you to Home
+    setVariantError('');
+    setSelectedSize(''); // reset every time you open a product
+    setActiveTab('shop');
+    window.scrollTo({top:0, behavior: canVT ? 'instant' : 'smooth'});
+    // REVIEWS - show warm cache straight away, then refresh below
+    setReviews(reviewCache.current[p.id] || []);
+    setSelectedColor('');
+    setReviewComment('');
+    setReviewRating(5);
+    setReviewMsg('');
+  };
+
+  if(canVT){
+    img.style.viewTransitionName = 'product-hero';
+    const t = document.startViewTransition(()=>{ flushSync(apply); });
+    t.finished.catch(()=>{}).finally(()=>{ img.style.viewTransitionName = ''; });
+  } else {
+    apply();
+  }
+
+  api(`/products/${p.id}/reviews`)
+    .then(r=>{ reviewCache.current[p.id] = r; setReviews(r); })
+    .catch(()=>{ if(!reviewCache.current[p.id]) setReviews([]); });
 }
 
 function closeProduct(){ 
@@ -716,7 +986,7 @@ function closeProduct(){
   window.scrollTo({top:0, behavior:'smooth'});
 }
 
- function handleViewEverything(){ setCategory('All'); setIndexFilter('All'); setSearch(''); setShowAll(true); setSelectedProduct(null); setActiveTab('shop'); window.scrollTo({top:0, behavior:'smooth'}); }
+ function handleViewEverything(){ setCategory('All'); setIndexFilter('All'); setSearch(''); setSavedOnly(false); setShowAll(true); setSelectedProduct(null); setActiveTab('shop'); window.scrollTo({top:0, behavior:'smooth'}); }
   function handleHome(){ 
     setReturnToFullIndex(false); 
     setShowAll(false); 
@@ -724,6 +994,7 @@ function closeProduct(){
     setCategory('All'); 
     setIndexFilter('All');
     setSearch(''); 
+    setSavedOnly(false);
     setActiveTab('shop'); 
     window.scrollTo({top:0, behavior:'smooth'}); 
   }
@@ -788,9 +1059,8 @@ async function loadTracking(){
   }
 }
 
+ // Hold to confirm replaces the two confirm() popups - called from the HOLD button
  async function deleteAccount(){
-  if(!confirm('Delete your account? This will permanently delete your account, orders and saved bag.')) return;
-  if(!confirm('Are you absolutely sure? This cannot be undone.')) return;
   setBusy(true);
   try{
     await api('/auth/me',{method:'DELETE'});
@@ -995,8 +1265,8 @@ async function placeOrder(e) {
     setAdminTab('products');
   }
 
+  // Hold to confirm - no confirm() popup
   async function deleteProduct(id){
-    if(!confirm('Delete this product?')) return;
     try{ await api(`/admin/products/${id}`,{method:'DELETE'}); setProducts(old=>old.filter(x=>x.id!==id)); setNotice('Product deleted'); }catch(err){setNotice(err.message)}
   }
   async function toggleStock(p){
@@ -1074,12 +1344,12 @@ async function placeOrder(e) {
      setCancelModal(null); setCancelReason('');
    }catch(e){ setNotice(e.message); }
  }
+ // Hold to confirm - marks as refunded; you still refund via the PayFast dashboard
  async function issueRefund(id){
-   if(!confirm(`Refund order #${id}? This will mark as refunded and you must refund via PayFast dashboard.`)) return;
    try{
      await api(`/admin/orders/${id}/refund`,{method:'POST', body:JSON.stringify({reason:'Admin refund'})});
      setAdminOrders(old=>old.map(o=>o.id===id?{...o,status:'refunded', payment_status:'refunded'}:o));
-     setNotice(`Order #${id} refunded`);
+     setNotice(`Order #${id} refunded - remember to refund via the PayFast dashboard`);
    }catch(e){
      try{
        await api(`/admin/orders/${id}/status`,{method:'PATCH',body:JSON.stringify({status:'refunded'})});
@@ -1192,8 +1462,10 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
    return adminUsers.filter(u=> `${u.name} ${u.email} ${u.phone||''}`.toLowerCase().includes(userSearch.toLowerCase()));
  },[adminUsers, userSearch]);
 
+ const overlayCalm = cartOpens.current > 3 ? ' calm' : '';
 
- return <div className="app">
+
+ return <div className={`app${staged?' staged':''}`}>
   <TopLoader active={adminLoading} />
   <TopLoader active={loading || busy || redirecting} />
   <RedirectOverlay active={redirecting} />
@@ -1219,9 +1491,9 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
     </div>
     <div className="header-right">
       <label className="search-pill desktop-search"><Search size={14}/><input value={search} onChange={e=>{setSearch(e.target.value); if(selectedProduct){closeProduct()}}} placeholder="SEARCH"/><kbd>⌘K</kbd></label>
-      <button className="circle-btn mobile-search-btn" onClick={()=>setSearchOpen(!searchOpen)}><Search size={16}/></button>
+      <button className="circle-btn mobile-search-btn" onClick={()=>setSearchOpen(!searchOpen)} aria-label="Search"><IconSwap a={<Search size={16}/>} b={<X size={16}/>} swapped={searchOpen}/></button>
       <button className="circle-btn" onClick={()=>setAccountOpen(true)}><UserRound size={16}/></button>
-      <button className="bag-pill" onClick={()=>setCartOpen(true)}><ShoppingBag size={14}/> BAG <b>{count}</b></button>
+      <button className="bag-pill" onClick={openCart}><ShoppingBag size={14}/> BAG <b>{count}</b></button>
     </div>
   </header>
   {/* === FIX C: Mobile search synced === */}
@@ -1277,13 +1549,16 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   src={img} 
                   alt={`${selectedProduct.name} - ${i+1}`} 
                   onClick={()=>setLightboxImg(img)}
-                  style={{width:'100%', display:'block', border:'2px solid #121212', background:'#fff', cursor:'zoom-in'}} 
+                  style={{width:'100%', display:'block', border:'2px solid #121212', background:'#fff', cursor:'zoom-in', ...(i===0 ? {viewTransitionName:'product-hero'} : {})}} 
                 />
               ))}
             <div className="img-meta" style={{position:'static'}}><span>{selectedProduct.category} {selectedProduct.on_sale && <b style={{background:'#F59E0B', color:'#000', padding:'2px 6px', marginLeft:8}}>SALE</b>}</span><span>{isOutOfStock(selectedProduct) ? 'OUT OF STOCK' : `${selectedProduct.stock} IN STOCK`}</span></div>
           </div>
         <div className="product-view-right">
-          <button className="close-view" onClick={closeProduct}><X size={14}/> CLOSE</button>
+          <div className="pv-top">
+            <button className="close-view" onClick={closeProduct}><X size={14}/> CLOSE</button>
+            <HeartButton size={20} className="pv-heart" active={wishlist.includes(selectedProduct.id)} onToggle={()=>toggleWish(selectedProduct)} />
+          </div>
           <h1>{selectedProduct.name}</h1>
           <p className="desc">{selectedProduct.description}</p>
           <div className="price-row" style={{flexDirection:'column', alignItems:'flex-start', gap:4}}>
@@ -1341,7 +1616,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           )}
 
           <div className="buy-row">
-            <button className="btn-black" disabled={isOutOfStock(selectedProduct)} onClick={()=>{
+            <button className={`btn-black magnetic${justAdded===selectedProduct.id?' btn-confirmed':''}`} disabled={isOutOfStock(selectedProduct)} onClick={()=>{
               if(selectedProduct.unit==='size' && !selectedSize){
               setVariantError('⚠ Please select a size first');
                 return;
@@ -1352,9 +1627,15 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               }
               add({...selectedProduct, selectedSize: selectedProduct.unit==='size' ? selectedSize : '', selectedColor: selectedProduct.colors ? selectedColor : ''});
             }} style={{opacity: isOutOfStock(selectedProduct)?0.4:1}}>
-              {isOutOfStock(selectedProduct) ? 'OUT OF STOCK' : `ADD TO BAG — ${fmt(effectivePrice(selectedProduct))}`} <ArrowUpRight size={16}/>
+              <span className="btn-label">
+                {isOutOfStock(selectedProduct)
+                  ? 'OUT OF STOCK'
+                  : justAdded===selectedProduct.id
+                    ? <>ADDED TO BAG <svg className="draw-check" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg></>
+                    : <>ADD TO BAG — {fmt(effectivePrice(selectedProduct))} <ArrowUpRight size={16}/></>}
+              </span>
             </button>
-            <button className="btn-ghost" onClick={()=>setCartOpen(true)}>View bag ({count})</button>
+            <button className="btn-ghost" onClick={openCart}>View bag ({count})</button>
           </div>
 
           {/* MINI ACCESSORIES - under checkout */}
@@ -1365,7 +1646,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   {products.filter(p => p.id !== selectedProduct.id && p.category?.toLowerCase() === 'accessories').slice(0, 3).map(p => {
                     const img = getProductImages(p)[0] || p.image_url;
                     return (
-                      <div key={p.id} style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}} onClick={()=>{ openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }}>
+                      <div key={p.id} style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}} onPointerEnter={()=>prefetchReviews(p)} onClick={()=>{ openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }}>
                         <img src={img} alt={p.name} style={{width:36, height:36, objectFit:'cover', border:'1px solid #121212', flexShrink:0}} />
                         <div style={{flex:1, minWidth:0}}>
                           <div style={{fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.name}</div>
@@ -1498,7 +1779,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               return picks.map(p => {
                 const imgs = getProductImages(p);
                 return (
-                  <div key={p.id} onClick={()=>{ openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }} style={{cursor:'pointer', background:'#fff', border:'2px solid #121212'}}>
+                  <div key={p.id} onPointerEnter={()=>prefetchReviews(p)} onClick={()=>{ openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }} style={{cursor:'pointer', background:'#fff', border:'2px solid #121212'}}>
                     <div style={{aspectRatio:'1/1', overflow:'hidden', background:'#EDE7DF'}}>
                       <img src={imgs[0]} alt={p.name} style={{width:'100%', height:'100%', objectFit:'cover', display:'block'}} />
                     </div>
@@ -1522,14 +1803,16 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       <section className="shop">
         <div className="shop-head">
           <h2>FULL INDEX <span>({visibleAll.length})</span></h2>
-          <button className="btn-ghost" onClick={()=>{setShowAll(false); setIndexFilter('All'); setIndexSort('featured'); window.scrollTo(0,0)}}><X size={14}/> BACK TO HOME</button>
+          <button className="btn-ghost" onClick={()=>{setShowAll(false); setIndexFilter('All'); setIndexSort('featured'); setSavedOnly(false); window.scrollTo(0,0)}}><X size={14}/> BACK TO HOME</button>
         </div>
 
           {/* === FILTER BAR === */}
           <div className="index-filters">
-            <div className="filter-pills">
-              {categoryOptions.map(c=><button key={c} className={category===c?'filter-pill active':'filter-pill'} onClick={()=>{ setCategory(c); setIndexFilter(c); }}>{c}</button>)}
-            </div>
+            <PillGlide options={categoryOptions} value={category} onChange={c=>{ setCategory(c); setIndexFilter(c); }} />
+
+            <button type="button" className={savedOnly?'filter-pill saved-pill active':'filter-pill saved-pill'} onClick={()=>setSavedOnly(s=>!s)} aria-pressed={savedOnly}>
+              ♥ SAVED ({wishlist.length})
+            </button>
 
             <select
               className="filter-sort"
@@ -1545,14 +1828,16 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
         {visibleAll.length===0 && (
           <div style={{padding:'40px 16px', textAlign:'center', fontWeight:700, opacity:.6}}>
-            No items in {category} — try another filter.
+            {savedOnly ? 'Nothing saved yet — tap the heart on any product.' : `No items in ${category} — try another filter.`}
           </div>
         )}
 
         <div className="grid all-mode">
-          {visibleAll.map((p)=>
-            <article key={p.id} className="card" onClick={()=>openProduct(p)} style={{opacity: isOutOfStock(p)?0.6:1}}>
-              <div className="card-img"><img src={p.image_url} alt={p.name} loading="lazy"/><span className="tag">{isOutOfStock(p)?'OUT OF STOCK': p.is_bestseller?'BESTSELLER': p.on_sale?'SALE':p.category}</span><button className="add" onClick={e=>{e.stopPropagation(); add(p);}} disabled={isOutOfStock(p)}><Plus size={16}/></button></div>
+          {visibleAll.map((p,i)=>
+            <article key={p.id} className="card" onClick={(e)=>openProduct(p,e)} onPointerEnter={()=>prefetchReviews(p)} onTouchStart={()=>prefetchReviews(p)} style={{opacity: isOutOfStock(p)?0.6:1, '--i': Math.min(i,12)}}>
+              <div className="card-img"><img src={p.image_url} alt={p.name} loading="lazy"/><span className="tag">{isOutOfStock(p)?'OUT OF STOCK': p.is_bestseller?'BESTSELLER': p.on_sale?'SALE':p.category}</span>
+                <HeartButton className="card-heart" active={wishlist.includes(p.id)} onToggle={()=>toggleWish(p)} />
+                <button className={`add${justAdded===p.id?' done':''}`} aria-label="Add to bag" onClick={e=>{e.stopPropagation(); add(p);}} disabled={isOutOfStock(p)}><IconSwap a={<Plus size={16}/>} b={<Check size={16}/>} swapped={justAdded===p.id}/></button></div>
               <div className="card-info"><div><h3>{p.name}</h3><small>{p.category}</small></div><div style={{textAlign:'right', lineHeight:1.2}}>{p.on_sale?<><small style={{fontSize:9, fontWeight:700, opacity:.6}}>WAS <span style={{textDecoration:'line-through'}}>{fmt(p.price)}</span></small><br/><small style={{fontSize:9, fontWeight:700, color:'#92400E'}}>NOW</small> <b style={{color:'#92400E'}}>{fmt(effectivePrice(p))}</b></>:<><small style={{fontSize:9, fontWeight:700, opacity:.6}}>PRICE</small><br/><b>{fmt(p.price)}</b></>}</div></div>
             </article>
           )}
@@ -1562,9 +1847,9 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       <>
         <section className="hero-grid">
           <div className="hero-manifesto">
-            <h1>FIND<br/>YOUR<br/>KIND<br/><em>OF GOOD.</em></h1>
+            <h1 className="reveal-h1" aria-label="Find your kind of good."><span className="mask"><span>FIND</span></span><span className="mask"><span>YOUR</span></span><span className="mask"><span>KIND</span></span><span className="mask"><em>OF GOOD.</em></span></h1>
             <div className="hero-actions">
-              <a onClick={()=>{handleViewEverything()}} className="btn-black">SHOP THE INDEX <ArrowUpRight size={16}/></a>
+              <a onClick={()=>{handleViewEverything()}} className="btn-black magnetic">SHOP THE INDEX <ArrowUpRight size={16}/></a>
             </div>
           </div>
           <div className="hero-cards">
@@ -1583,26 +1868,17 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <section id="shop" className="shop">
           <div className="shop-head">
             <h2>INDEX <span>({visible.length})</span></h2>
-            <div className="tabs">
-              {categoryOptions.map(c => (
-                <button
-                  key={c}
-                  className={indexFilter===c ? 'filter-pill active' : 'filter-pill'}
-                  onClick={()=>{ setIndexFilter(c); setCategory(c); }}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
+            <PillGlide className="tabs" options={categoryOptions} value={indexFilter} onChange={c=>{ setIndexFilter(c); setCategory(c); }} />
             <button className="view-all" onClick={()=>{handleViewEverything()}}>VIEW EVERYTHING <ArrowUpRight size={14}/></button>
           </div>
-          {loading&&<div className="loading">LOADING INDEX...</div>}
           {!loading&&!visible.length&&<div className="empty">NO RESULTS FOR "{search}" <button onClick={()=>{setSearch('');setCategory('All');setIndexFilter('All');setIndexSort('featured')}}>CLEAR</button></div>}
           <div className="grid">
-            {visible.map((p,i)=>
-              <article key={p.id} className={p.is_bestseller?"card big":"card"} onClick={()=>openProduct(p)} style={{opacity: isOutOfStock(p)?0.55:1}}>
+            {loading && [0,1,2,3,4,5].map(n=><SkeletonCard key={`sk${n}`}/>)}
+            {!loading && visible.map((p,i)=>
+              <article key={p.id} className={p.is_bestseller?"card big":"card"} onClick={(e)=>openProduct(p,e)} onPointerEnter={()=>prefetchReviews(p)} onTouchStart={()=>prefetchReviews(p)} style={{opacity: isOutOfStock(p)?0.55:1, '--i': Math.min(i,12)}}>
                 <div className="card-img"><img src={p.image_url} alt={p.name} loading="lazy"/><span className="tag" style={{background: isOutOfStock(p)?'#ff3b30': p.on_sale?'#F59E0B':undefined, color: isOutOfStock(p)||p.on_sale?'#fff':undefined}}>{isOutOfStock(p)?'OUT OF STOCK': p.is_bestseller?'BESTSELLER': p.on_sale?'SALE':p.category}</span>
-                  <button className="add" onClick={e=>{e.stopPropagation();
+                  <HeartButton className="card-heart" active={wishlist.includes(p.id)} onToggle={()=>toggleWish(p)} />
+                  <button className={`add${justAdded===p.id?' done':''}`} aria-label="Add to bag" onClick={e=>{e.stopPropagation();
                     const needsSize = p.unit === 'size';
                     const needsColor = !!p.colors;
                     if(needsSize || needsColor){
@@ -1611,7 +1887,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                     } else {
                       add(p);
                     }
-                  }} disabled={isOutOfStock(p)}><Plus size={16}/></button>
+                  }} disabled={isOutOfStock(p)}><IconSwap a={<Plus size={16}/>} b={<Check size={16}/>} swapped={justAdded===p.id}/></button>
                 </div>
                 <div className="card-info"><div><h3>{p.name}</h3><small>{p.category}</small>
                 </div><div style={{textAlign:'right', lineHeight:1.2}}>{p.on_sale?<>
@@ -1656,12 +1932,12 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
   {notice&&<div className="toast"><Check size={14}/>{notice}<button onClick={()=>setNotice('')}><X size={12}/></button></div>}
 
-  {cartOpen&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCartOpen(false)}}>
+  {cartOpen&&<div className={`overlay${overlayCalm}`} onMouseDown={e=>{if(e.target===e.currentTarget)setCartOpen(false)}}>
     <aside className="drawer">
-      <div className="drawer-head"><h2>BAG ({count})</h2><button onClick={()=>setCartOpen(false)}><X size={16}/></button></div>
+      <div className="drawer-head"><h2>BAG ({count})</h2><button onClick={()=>setCartOpen(false)} aria-label="Close bag"><X size={16}/></button></div>
       {!cart.length?<div className="empty-bag"><ShoppingBag size={28}/><h3>Bag is empty.</h3><p>Go add some good stuff.</p><button className="btn-black" onClick={()=>setCartOpen(false)}>SHOP NOW</button></div>:
       <>
-        <div className="cart-list">{cart.map(p=><div key={`${p.id}-${p.selectedSize||''}-${p.selectedColor||''}`} className="cart-item"><img src={p.image_url}/><div>
+        <div className="cart-list" data-rubber>{cart.map(p=><div key={`${p.id}-${p.selectedSize||''}-${p.selectedColor||''}`} className="cart-item"><img src={p.image_url}/><div>
           <h4>{p.name} {p.on_sale&&<span style={{background:'#F59E0B',fontSize:8,padding:'2px 4px'}}>SALE</span>}</h4>
           {p.unit && p.unit !== 'none' && (
             p.unit === 'size' ? (
@@ -1674,14 +1950,14 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           )}
           {p.selectedColor && <div style={{fontSize:11, fontWeight:700, marginTop:4, display:'flex', alignItems:'center', gap:6}}><span style={{width:12,height:12,borderRadius:'50%',background:p.selectedColor.toLowerCase(),border:'1px solid #999',display:'inline-block'}} /> Colour: {p.selectedColor}</div>}
           {p.selectedSize && p.unit==='size' && <div style={{fontSize:11, opacity:.7}}>Size: {p.selectedSize}</div>}
-          {p.on_sale ? <div style={{fontSize:11}}><span style={{opacity:.6}}>WAS <span style={{textDecoration:'line-through'}}>{fmt(p.original_price||p.price)}</span></span> <b style={{color:'#92400E'}}>NOW {fmt(effectivePrice(p))}</b></div> : <b>{fmt(effectivePrice(p))}</b>}<div className="qty"><button onClick={()=>changeQty(p.id,-1, p.selectedSize, p.selectedColor)}><Minus size={10}/></button><span>{p.quantity}</span><button onClick={()=>changeQty(p.id,1, p.selectedSize, p.selectedColor)}><Plus size={10}/>
+          {p.on_sale ? <div style={{fontSize:11}}><span style={{opacity:.6}}>WAS <span style={{textDecoration:'line-through'}}>{fmt(p.original_price||p.price)}</span></span> <b style={{color:'#92400E'}}>NOW {fmt(effectivePrice(p))}</b></div> : <b>{fmt(effectivePrice(p))}</b>}<div className="qty"><button aria-label="Fewer" onClick={()=>changeQty(p.id,-1, p.selectedSize, p.selectedColor)}><Minus size={10}/></button><span>{p.quantity}</span><button aria-label="More" onClick={()=>changeQty(p.id,1, p.selectedSize, p.selectedColor)}><Plus size={10}/>
           </button></div></div><button className="remove" onClick={() => removeItem(p.id, p.selectedSize || '', p.selectedColor || '')}>REMOVE</button></div>)}
         </div>
         
         <div className="cart-foot">
           <FreeDeliveryBar total={total} />
           <div className="sum"><span>SUBTOTAL ({count} items)</span><b>{fmt(total)}</b></div>
-          <button className="btn-black full" onClick={handleCheckoutClick}>CHECKOUT — {fmt(total)} <ArrowUpRight size={14}/></button>
+          <button className="btn-black full magnetic" onClick={handleCheckoutClick}>CHECKOUT — {fmt(total)} <ArrowUpRight size={14}/></button>
           {!user && <p style={{fontSize:11, color:'#ff3b30', textAlign:'center', marginTop:8}}>⚠ You must sign in to checkout</p>}
           {/* MINI ACCESSORIES - under checkout */}
             {(() => {
@@ -1711,7 +1987,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                 </div>
               );
             })()}
-          <button className="btn-ghost full" style={{marginTop:8}} onClick={clearCart}>CLEAR BAG</button>
+          <HoldButton className="btn-ghost full" style={{marginTop:8}} onConfirm={clearCart}>HOLD TO CLEAR BAG</HoldButton>
         </div>
       </>}
     </aside>
@@ -1719,7 +1995,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
   {checkoutOpen&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCheckoutOpen(false)}}>
     <section className="modal" style={{maxWidth:560, width:'94vw'}}>
-      <div className="drawer-head"><h2>DELIVERY DETAILS</h2><button onClick={()=>setCheckoutOpen(false)}><X size={16}/></button></div>
+      <div className="drawer-head"><h2>DELIVERY DETAILS</h2><button onClick={()=>setCheckoutOpen(false)} aria-label="Close checkout"><X size={16}/></button></div>
       {!user && (
         <div style={{background:'#ff3b30', color:'#fff', padding:12, marginBottom:12, fontSize:12, fontWeight:700, textAlign:'center'}}>
           PLEASE SIGN IN FIRST - <button onClick={()=>{setCheckoutOpen(false); setAccountOpen(true);}} style={{background:'#fff', color:'#121212', border:'none', padding:'4px 10px', fontWeight:700, marginLeft:6, cursor:'pointer'}}>SIGN IN / SIGN UP</button>
@@ -1850,7 +2126,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           <div style={{position:'relative'}}><span className="addr-label">Address *</span>
           <input value={form.delivery_address} onChange={e=>{setField('delivery_address',e.target.value); searchAddress(e.target.value)}} placeholder="Start typing your street address..." className="addr-input" autoComplete="off"/>
           {addrResults.length>0 && (
-            <div style={{position:'absolute', top:52, left:0, right:0, background:'#fff', border:'1px solid #D6D3D1', borderRadius:12, boxShadow:'0 8px 24px rgba(0,0,0,.12)', zIndex:50, overflow:'hidden'}}>
+            <div className="addr-pop" style={{position:'absolute', top:52, left:0, right:0, background:'#fff', border:'1px solid #D6D3D1', borderRadius:12, boxShadow:'0 8px 24px rgba(0,0,0,.12)', zIndex:50, overflow:'hidden'}}>
               {addrResults.map((r,i)=>(
                 <div key={i} onClick={()=>pickAddress(r)} style={{padding:'12px 14px', cursor:'pointer', borderBottom:'1px solid #F3F4F6', fontSize:13}}>
                   {r.display_name}
@@ -1925,9 +2201,12 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               );
             })()}
 
-        <button className="btn-black full" disabled={busy || !user || !phoneVerified} type="submit" style={{height:48, opacity: (!phoneVerified || !user) ? 0.5 : 1, cursor: (!phoneVerified || !user) ? 'not-allowed' : 'pointer'}}>
-            {!user ? 'SIGN IN TO PAY' : !phoneVerified ? 'VERIFY PHONE TO PAY' : busy ? 'PREPARING...' : `PAY ${fmt(grandTotal)} WITH PAYFAST`} 
-            <ShieldCheck size={14} style={{marginLeft:6}}/>
+        {/* Button to progress: the pay button fills like a progress bar while the order is prepared */}
+        <button className={`btn-black full${busy?' btn-progress':''}`} disabled={busy || !user || !phoneVerified} type="submit" style={{height:48, opacity: (!phoneVerified || !user) ? 0.5 : 1, cursor: (!phoneVerified || !user) ? 'not-allowed' : 'pointer'}}>
+            <span className="btn-label">
+              {!user ? 'SIGN IN TO PAY' : !phoneVerified ? 'VERIFY PHONE TO PAY' : busy ? 'PREPARING...' : `PAY ${fmt(grandTotal)} WITH PAYFAST`} 
+              <ShieldCheck size={14} style={{marginLeft:6}}/>
+            </span>
           </button>
           {!phoneVerified && checkoutError && (
             <div style={{background:'#FEF3C7', color:'#92400E', padding:'10px', borderRadius:'8px', fontSize:'12px', fontWeight:700}}>
@@ -1940,16 +2219,16 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
   {accountOpen&&<div className="overlay centered-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setAccountOpen(false)}}>
     <section className="modal auth-modal">
-      <div className="drawer-head"><h2>{user?user.name.toUpperCase():authMode==='login'?'SIGN IN':'CREATE ACCOUNT'}</h2><button onClick={()=>setAccountOpen(false)}><X size={16}/></button></div>
+      <div className="drawer-head"><h2>{user?user.name.toUpperCase():authMode==='login'?'SIGN IN':'CREATE ACCOUNT'}</h2><button onClick={()=>setAccountOpen(false)} aria-label="Close"><X size={16}/></button></div>
       {user?<div className="account">
         <div className="avatar">{user.name[0]}</div><h3>{user.name}</h3><p>{user.email}</p>
-        <div className="orders">
+        <div className="orders" data-rubber>
           {orders.slice(0,5).map(o=><div key={o.id} className="order-line"><span>#{o.id} • {new Date(o.created_at).toLocaleDateString()} • {o.delivery_status || o.status}</span><b>{fmt(o.total)} — {o.payment_status||o.status}</b></div>)}
           <button className="btn-ghost full" style={{marginTop:8}} onClick={()=>{setAccountOpen(false); setActiveTab('track'); loadTracking();}}>VIEW ALL & TRACK →</button>
         </div>
         <div className="centered-actions">
           <button className="btn-outline full" onClick={logout}>SIGN OUT</button>
-          <button className="btn-ghost full delete-btn" onClick={deleteAccount} disabled={busy}>{busy?'DELETING...':'DELETE MY ACCOUNT'}</button>
+          <HoldButton className="btn-ghost full delete-btn" duration={1600} disabled={busy} onConfirm={deleteAccount}>{busy?'DELETING...':'HOLD TO DELETE MY ACCOUNT'}</HoldButton>
         </div>
         {user.role==='admin'&&<button className="btn-black full" style={{marginTop:12}} onClick={()=>{setAccountOpen(false);showAdmin()}}>ADMIN DASHBOARD</button>}
       </div>:<>
@@ -1999,7 +2278,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
     <div className="modal-box" onClick={e=>e.stopPropagation()} style={{maxWidth:'420px', width:'100%', background:'#FFFCF8', border:'2px solid #121212', borderRadius:0, boxShadow:'8px 8px 0 #121212', overflow:'hidden'}}>
       <div className="modal-head" style={{background:'#121212', padding:'18px 20px', display:'flex', justifyContent:'space-between', alignItems:'center'}}>
         <h3 style={{margin:0, color:'#E9D9BF', fontFamily:'Anton, sans-serif', fontSize:20, letterSpacing:1}}>RESET PASSWORD</h3>
-        <button onClick={()=>setForgotOpen(false)} style={{background:'#FFFCF8', border:'none', width:30, height:30, fontWeight:900, cursor:'pointer', fontSize:14}}>✕</button>
+        <button onClick={()=>setForgotOpen(false)} aria-label="Close" style={{background:'#FFFCF8', border:'none', width:44, height:44, fontWeight:900, cursor:'pointer', fontSize:14}}>✕</button>
       </div>
       <form onSubmit={handleForgotSubmit} style={{padding:'22px 20px', display:'flex', flexDirection:'column', gap:'14px'}}>
         <p style={{fontSize:'13px', color:'#57534E', lineHeight:'20px', margin:0}}>Enter your email — we'll send you a reset link <b style={{color:'#121212'}}>(expires in 1 hour)</b>. Check inbox & spam.</p>
@@ -2026,7 +2305,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
     <div className="modal-box" onClick={e=>e.stopPropagation()} style={{maxWidth:'400px'}}>
       <div className="modal-head">
         <h3>Set New Password</h3>
-        <button onClick={()=>{setResetOpen(false); window.history.replaceState({}, '', '/');}} className="icon-x">✕</button>
+        <button onClick={()=>{setResetOpen(false); window.history.replaceState({}, '', '/');}} className="icon-x" aria-label="Close">✕</button>
       </div>
       <form onSubmit={handleResetSubmit} style={{padding:'16px', display:'flex', flexDirection:'column', gap:'12px'}}>
         <input 
@@ -2048,7 +2327,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 {showTerms && (
   <div className="overlay" style={{zIndex:10030}} onMouseDown={e=>{if(e.target===e.currentTarget)closeTerms()}}>
     <section className="modal" style={{maxWidth:520, maxHeight:'85vh', overflow:'auto'}}>
-      <div className="drawer-head"><h2>Terms and policies</h2><button onClick={()=>closeTerms()}><X size={16}/></button></div>
+      <div className="drawer-head"><h2>Terms and policies</h2><button onClick={()=>closeTerms()} aria-label="Close"><X size={16}/></button></div>
 
       <label style={{fontSize:11, fontWeight:700}}>Policy</label>
       <select value={termsTab} onChange={e=>setTermsTab(e.target.value)} style={{width:'100%', height:46, border:'2px solid #121212', padding:'0 12px', margin:'6px 0 14px', fontSize:14, fontWeight:600, background:'#fff'}}>
@@ -2129,7 +2408,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
   {adminOpen&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setAdminOpen(false)}}>
     <section className="modal wide-modal" style={{maxWidth:980, width:'96vw'}}>
-      <div className="drawer-head"><h2>ADMIN — {adminTab.toUpperCase()}</h2><button onClick={()=>setAdminOpen(false)}><X size={16}/></button></div>
+      <div className="drawer-head"><h2>ADMIN — {adminTab.toUpperCase()}</h2><button onClick={()=>setAdminOpen(false)} aria-label="Close admin"><X size={16}/></button></div>
       <div className="auth-switch" style={{display:'flex', gap:6, flexWrap:'wrap', justifyContent:'center'}}>
         <button className={adminTab==='dashboard'?'on':''} onClick={()=>setAdminTab('dashboard')}><TrendingUp size={12} style={{display:'inline'}}/> DASHBOARD</button>
         <button className={adminTab==='orders'?'on':''} onClick={()=>setAdminTab('orders')}>ORDERS ({adminOrders.length})</button>
@@ -2186,16 +2465,18 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   <select value={toSafeStatus(o.status)} onChange={e=>updateStatus(o.id,e.target.value)} style={{border:'2px solid #121212', fontSize:10, fontWeight:700, height:32}}>
                     {['pending','paid','processing','shipped','delivered','cancelled','refunded'].map(s=><option key={s} value={s}>{s.toUpperCase()}</option>)}
                   </select>
-                  <button className="btn-ghost" style={{height:32, fontSize:10, borderColor:'#6366f1', color:'#6366f1'}} onClick={()=>issueRefund(o.id)}>REFUND</button>
-                  <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>printInvoice(o,'invoice')}><Printer size={12}/> INVOICE</button>
-                  <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>printInvoice(o,'delivery')}><FileText size={12}/> DELIVERY</button>
+                  <MoreMenu>
+                    <HoldButton className="btn-ghost" style={{height:32, fontSize:10, borderColor:'#6366f1', color:'#6366f1'}} duration={1100} onConfirm={()=>issueRefund(o.id)}>HOLD TO REFUND</HoldButton>
+                    <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>printInvoice(o,'invoice')}><Printer size={12}/> INVOICE</button>
+                    <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>printInvoice(o,'delivery')}><FileText size={12}/> DELIVERY</button>
+                  </MoreMenu>
                 </div>
                 <div style={{marginTop:6}}>{o.items?.map((it,idx)=><div key={idx} style={{fontSize:10}}>{it.name} {it.selected_size ? `(Size: ${it.selected_size})` : ''} {it.selected_color ? `(Colour: ${it.selected_color})` : ''} x {it.quantity} - {fmt(it.price)}</div>)}</div>
               </div>
             ))}
           </div>
-          {editingOrder && (<div className="overlay" style={{zIndex:10001}} onMouseDown={e=>{if(e.target===e.currentTarget)setEditingOrder(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2>UPDATE ORDER #{editingOrder.id}</h2><button onClick={()=>setEditingOrder(null)}><X size={16}/></button></div><div style={{display:'flex', flexDirection:'column', gap:10, marginTop:12}}><label style={{fontSize:11, fontWeight:700}}>Delivery Status (human label)</label><select value={editData.delivery_status} onChange={e=>setEditData({...editData, delivery_status:e.target.value})} style={{height:42, border:'2px solid #121212'}}><option>Order Placed</option><option>Processing</option><option>Packed</option><option>Shipped</option><option>Out for Delivery</option><option>Delivered</option><option>Delayed</option></select><p style={{fontSize:10, background:'#fef3c7', padding:6, border:'1px solid #121212'}}>Will be mapped to: <b>{toSafeStatus(STATUS_MAP[editData.delivery_status]||editData.delivery_status)}</b> for DB</p><label style={{fontSize:11, fontWeight:700}}>Current Location</label><input value={editData.current_location} onChange={e=>setEditData({...editData, current_location:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>ETA</label><input value={editData.eta} onChange={e=>setEditData({...editData, eta:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>Note to Customer</label><textarea value={editData.tracking_note} onChange={e=>setEditData({...editData, tracking_note:e.target.value})} style={{height:80, border:'2px solid #121212', padding:12}}/><button className="btn-black full" onClick={saveTrackingUpdate} disabled={busy}>{busy?'SAVING...':'SAVE UPDATE'}</button><button className="btn-ghost full" onClick={()=>setEditingOrder(null)}>CANCEL</button></div></section></div>)}
-          {cancelModal && (<div className="overlay" style={{zIndex:10002}} onMouseDown={e=>{if(e.target===e.currentTarget)setCancelModal(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2><AlertTriangle size={16} style={{display:'inline'}}/> CANCEL ORDER #{cancelModal}</h2><button onClick={()=>setCancelModal(null)}><X size={16}/></button></div><select value={cancelReason} onChange={e=>setCancelReason(e.target.value)} style={{height:42, border:'2px solid #121212', padding:'0 12px', width:'100%'}}><option value="">-- Select reason --</option><option value="Out of stock">Out of stock</option><option value="Customer requested cancellation">Customer requested cancellation</option><option value="Wrong address / unable to deliver">Wrong address / unable to deliver</option><option value="Suspicious / fraud payment">Suspicious / fraud payment</option><option value="Courier cannot reach area">Courier cannot reach area</option><option value="Damaged in warehouse">Damaged in warehouse</option></select><textarea value={cancelReason} onChange={e=>setCancelReason(e.target.value)} placeholder="Detailed reason..." style={{height:100, border:'2px solid #121212', padding:12, width:'100%', marginTop:10}}/><button className="btn-black full" style={{background:'#ff3b30', marginTop:10}} onClick={confirmCancel} disabled={busy}>CONFIRM CANCEL</button><button className="btn-ghost full" style={{marginTop:8}} onClick={()=>{setCancelModal(null); setCancelReason('');}}>KEEP ORDER</button></section></div>)}
+          {editingOrder && (<div className="overlay" style={{zIndex:10001}} onMouseDown={e=>{if(e.target===e.currentTarget)setEditingOrder(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2>UPDATE ORDER #{editingOrder.id}</h2><button onClick={()=>setEditingOrder(null)} aria-label="Close"><X size={16}/></button></div><div style={{display:'flex', flexDirection:'column', gap:10, marginTop:12}}><label style={{fontSize:11, fontWeight:700}}>Delivery Status (human label)</label><select value={editData.delivery_status} onChange={e=>setEditData({...editData, delivery_status:e.target.value})} style={{height:42, border:'2px solid #121212'}}><option>Order Placed</option><option>Processing</option><option>Packed</option><option>Shipped</option><option>Out for Delivery</option><option>Delivered</option><option>Delayed</option></select><p style={{fontSize:10, background:'#fef3c7', padding:6, border:'1px solid #121212'}}>Will be mapped to: <b>{toSafeStatus(STATUS_MAP[editData.delivery_status]||editData.delivery_status)}</b> for DB</p><label style={{fontSize:11, fontWeight:700}}>Current Location</label><input value={editData.current_location} onChange={e=>setEditData({...editData, current_location:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>ETA</label><input value={editData.eta} onChange={e=>setEditData({...editData, eta:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>Note to Customer</label><textarea value={editData.tracking_note} onChange={e=>setEditData({...editData, tracking_note:e.target.value})} style={{height:80, border:'2px solid #121212', padding:12}}/><button className={`btn-black full${busy?' btn-progress':''}`} onClick={saveTrackingUpdate} disabled={busy}><span className="btn-label">{busy?'SAVING...':'SAVE UPDATE'}</span></button><button className="btn-ghost full" onClick={()=>setEditingOrder(null)}>CANCEL</button></div></section></div>)}
+          {cancelModal && (<div className="overlay" style={{zIndex:10002}} onMouseDown={e=>{if(e.target===e.currentTarget)setCancelModal(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2><AlertTriangle size={16} style={{display:'inline'}}/> CANCEL ORDER #{cancelModal}</h2><button onClick={()=>setCancelModal(null)} aria-label="Close"><X size={16}/></button></div><select value={cancelReason} onChange={e=>setCancelReason(e.target.value)} style={{height:42, border:'2px solid #121212', padding:'0 12px', width:'100%'}}><option value="">-- Select reason --</option><option value="Out of stock">Out of stock</option><option value="Customer requested cancellation">Customer requested cancellation</option><option value="Wrong address / unable to deliver">Wrong address / unable to deliver</option><option value="Suspicious / fraud payment">Suspicious / fraud payment</option><option value="Courier cannot reach area">Courier cannot reach area</option><option value="Damaged in warehouse">Damaged in warehouse</option></select><textarea value={cancelReason} onChange={e=>setCancelReason(e.target.value)} placeholder="Detailed reason..." style={{height:100, border:'2px solid #121212', padding:12, width:'100%', marginTop:10}}/><button className="btn-black full" style={{background:'#ff3b30', marginTop:10}} onClick={confirmCancel} disabled={busy}>CONFIRM CANCEL</button><button className="btn-ghost full" style={{marginTop:8}} onClick={()=>{setCancelModal(null); setCancelReason('');}}>KEEP ORDER</button></section></div>)}
         </div>
       )}
 
@@ -2223,7 +2504,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       {adminTab==='reviews' && (
         <div>
           <div style={{background:'#FEF3C7', border:'2px solid #121212', padding:10, marginBottom:12, fontSize:11}}>
-            <b>⭐ Reviews:</b> You also get an email for every new review. Delete spam / rude reviews here. Deleted reviews disappear from the product page instantly.
+            <b>⭐ Reviews:</b> You also get an email for every new review. Delete spam / rude reviews here (press and hold DELETE). Deleted reviews disappear from the product page instantly.
           </div>
           <button className="btn-ghost" style={{height:32, fontSize:11, marginBottom:12}} onClick={async()=>{ const rev = await api('/admin/reviews'); setAdminReviews(rev); setNotice('Reviews refreshed'); }}>↻ REFRESH</button>
           <div style={{maxHeight:'60vh', overflow:'auto', display:'flex', flexDirection:'column', gap:8}}>
@@ -2239,12 +2520,13 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   <div style={{fontSize:11, opacity:.7}}>{r.customer_name} • {new Date(r.created_at).toLocaleString('en-ZA')}</div>
                   <p style={{fontSize:13, margin:'6px 0 0', lineHeight:1.5}}>{r.comment}</p>
                 </div>
-                <button onClick={async()=>{
-                  if(!confirm(`Delete this review by ${r.customer_name}?`)) return;
-                  await api(`/admin/reviews/${r.id}`, {method:'DELETE'});
-                  setAdminReviews(old=>old.filter(x=>x.id!==r.id));
-                  setNotice('Review deleted');
-                }} style={{background:'#ff3b30', color:'#fff', border:'none', padding:'8px 12px', fontWeight:800, fontSize:11, cursor:'pointer', height:36, alignSelf:'flex-start'}}>DELETE</button>
+                <HoldButton className="btn-black" style={{background:'#ff3b30', borderColor:'#ff3b30', height:40, alignSelf:'flex-start', fontSize:11}} onConfirm={async()=>{
+                  try{
+                    await api(`/admin/reviews/${r.id}`, {method:'DELETE'});
+                    setAdminReviews(old=>old.filter(x=>x.id!==r.id));
+                    setNotice('Review deleted');
+                  }catch(err){ setNotice(err.message); }
+                }}>HOLD DELETE</HoldButton>
               </div>
             ))}
           </div>
@@ -2351,10 +2633,10 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             </div>
 
             <div style={{border:'2px solid #121212', padding:12}}>
-              <label style={{fontSize:11, fontWeight:700, display:'flex', gap:8, alignItems:'center'}}>
-                <input type="checkbox" checked={!!prodForm.has_colors} onChange={e=>setProdForm(f=>({...f, has_colors:e.target.checked, colors: e.target.checked ? f.colors : ''}))} />
+              <div style={{fontSize:11, fontWeight:700, display:'flex', gap:10, alignItems:'center'}}>
+                <Toggle label="This product has different colours" checked={!!prodForm.has_colors} onChange={v=>setProdForm(f=>({...f, has_colors:v, colors: v ? f.colors : ''}))} />
                 🎨 THIS PRODUCT HAS DIFFERENT COLOURS
-              </label>
+              </div>
               {prodForm.has_colors && (
                 <input
                   value={prodForm.colors || ''}
@@ -2363,19 +2645,19 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   style={{width:'100%', padding:10, border:'2px solid #121212', marginTop:8}}
                 />
               )}
-              <small style={{fontSize:10, opacity:.6}}>Separate with commas. Leave unticked if product has 1 colour.</small>
+              <small style={{fontSize:10, opacity:.6}}>Separate with commas. Leave off if product has 1 colour.</small>
             </div>  
 
 
             <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:8}}>
-              <div style={{display:'flex', gap:8, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><input type="checkbox" checked={prodForm.on_sale} onChange={e=>setProdForm(f=>({...f,on_sale:e.target.checked}))}/><label style={{fontSize:11, fontWeight:700}}><Tag size={12} style={{display:'inline'}}/> ON SALE</label></div>
+              <div style={{display:'flex', gap:10, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><Toggle label="On sale" checked={!!prodForm.on_sale} onChange={v=>setProdForm(f=>({...f,on_sale:v}))}/><span style={{fontSize:11, fontWeight:700}}><Tag size={12} style={{display:'inline'}}/> ON SALE</span></div>
               <input type="number" step="0.01" placeholder="Sale price (if on sale)" value={prodForm.sale_price} onChange={e=>setProdForm(f=>({...f,sale_price:e.target.value}))} style={{height:44, border:'2px solid #121212', padding:'0 12px'}} disabled={!prodForm.on_sale}/>
             </div>
-            <label style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}}>
-              <input type="checkbox" checked={!!prodForm.is_bestseller} onChange={e=>setProdForm(f=>({...f, is_bestseller: e.target.checked ? 1 : 0}))} />
-              ⭐ BESTSELLER
-            </label>
-            <div style={{display:'flex', gap:8, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><input type="checkbox" checked={prodForm.is_active} onChange={e=>setProdForm(f=>({...f,is_active:e.target.checked}))}/><label style={{fontSize:11, fontWeight:700}}>{prodForm.is_active ? 'ACTIVE (in stock)' : 'HIDDEN / OUT OF STOCK'}</label></div>
+            <div style={{display:'flex', alignItems:'center', gap:10}}>
+              <Toggle label="Bestseller" checked={!!prodForm.is_bestseller} onChange={v=>setProdForm(f=>({...f, is_bestseller: v ? 1 : 0}))} />
+              <span style={{fontSize:12, fontWeight:700}}>⭐ BESTSELLER</span>
+            </div>
+            <div style={{display:'flex', gap:10, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><Toggle label="Active" checked={!!prodForm.is_active} onChange={v=>setProdForm(f=>({...f,is_active:v}))}/><span style={{fontSize:11, fontWeight:700}}>{prodForm.is_active ? 'ACTIVE (in stock)' : 'HIDDEN / OUT OF STOCK'}</span></div>
             <input required placeholder="Image URL https://..." value={prodForm.image_url} onChange={e=>setProdForm(f=>({...f,image_url:e.target.value}))}/>
             <label style={{fontSize:11, fontWeight:700, marginTop:4}}>EXTRA IMAGES (up to 4 more - total 5)</label>
               {[0,1,2,3].map(i=>(
@@ -2400,18 +2682,21 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   <small style={{display:'block', wordBreak:'break-word'}}>{p.category} • {p.on_sale?`${fmt(p.sale_price)} (was ${fmt(p.price)})`:fmt(p.price)} • Stock {p.stock} • {p.is_active?'Active':'Hidden'}</small>
                 </div>
               </div>
+              {/* Hick's law: one main action (EDIT); the rest live behind MORE */}
               <div className="admin-actions" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
-                <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>quickSaleToggle(p)}><Tag size={12}/> {p.on_sale?'REMOVE SALE':'SALE'}</button>
-                <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>toggleStock(p)}><Archive size={12}/> {isOutOfStock(p)?'RESTOCK':'OUT'}</button>
                 <button className="btn-ghost" style={{height:32}} onClick={()=>startEdit(p)}>EDIT</button>
-                <button className="btn-black" style={{height:32, background:'#ff3b30'}} onClick={()=>deleteProduct(p.id)}>DEL</button>
-                <button onClick={async()=>{
-                  await api(`/admin/products/${p.id}/bestseller`, {method:'PUT'});
-                  const rows = await api('/products');
-                  setProducts(rows);
-                }} style={{background: p.is_bestseller ? '#121212' : '#fff', color: p.is_bestseller ? '#fff' : '#121212', border:'1px solid #121212', padding:'6px 10px', fontSize:11, fontWeight:800, cursor:'pointer'}}>
-                  {p.is_bestseller ? '★ BESTSELLER' : 'MAKE BESTSELLER'}
-                </button>
+                <MoreMenu>
+                  <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>quickSaleToggle(p)}><Tag size={12}/> {p.on_sale?'REMOVE SALE':'SALE'}</button>
+                  <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>toggleStock(p)}><Archive size={12}/> {isOutOfStock(p)?'RESTOCK':'OUT'}</button>
+                  <button onClick={async()=>{
+                    await api(`/admin/products/${p.id}/bestseller`, {method:'PUT'});
+                    const rows = await api('/products');
+                    setProducts(rows);
+                  }} style={{background: p.is_bestseller ? '#121212' : '#fff', color: p.is_bestseller ? '#fff' : '#121212', border:'1px solid #121212', padding:'6px 10px', fontSize:11, fontWeight:800, cursor:'pointer'}}>
+                    {p.is_bestseller ? '★ BESTSELLER' : 'MAKE BESTSELLER'}
+                  </button>
+                  <HoldButton className="btn-black" style={{height:32, background:'#ff3b30', borderColor:'#ff3b30', fontSize:10}} onConfirm={()=>deleteProduct(p.id)}>HOLD TO DELETE</HoldButton>
+                </MoreMenu>
               </div>
             </div>)}
           </div>
@@ -2429,7 +2714,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         fontSize:12, lineHeight:1.5
       }}>
         <span style={{flex:1, minWidth:220}}>
-          We use cookies to keep your bag saved and make checkout work. By continuing, you agree to our <span onClick={()=>{ setShowTerms(true); setTermsTab('privacy'); }} style={{textDecoration:'underline', cursor:'pointer', color:'#E9D9BF'}}>Privacy Policy</span>.
+          We use cookies to keep your bag saved and make checkout work. By continuing, you agree to our <span onClick={()=>{ setShowTerms(true); setTermsTab('Privacy policy'); }} style={{textDecoration:'underline', cursor:'pointer', color:'#E9D9BF'}}>Privacy Policy</span>.
         </span>
         <button onClick={()=>{ localStorage.setItem('uc_cookie_consent','yes'); setCookieConsent(true); }} style={{
           background:'#E9D9BF', color:'#121212', border:'none',
