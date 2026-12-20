@@ -484,7 +484,7 @@ button:hover,.btn-black:hover,.btn-ghost:hover,.btn-outline:hover{transform:tran
 .glide-wrap .filter-pill.active{color:#FFFCF8 !important}
 .glide-wrap .filter-pill:not(.active):hover{background:rgba(18,18,18,.07) !important;color:#121212 !important}
 .glide-wrap:not(.ready) .filter-pill.active{background:#121212 !important}
-.saved-pill.active{background:#121212;color:#FFFCF8;box-shadow:3px 3px 0 #C9A87A}
+
 
 /* ---- Reel 1 · #5 Skeleton handoff ---- */
 .sk,.sk-line{background:linear-gradient(100deg,#EDE7DF 30%,#F8F3EC 50%,#EDE7DF 70%);background-size:200% 100%;animation:skShimmer 1.3s linear infinite}
