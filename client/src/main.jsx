@@ -2287,9 +2287,8 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <section className="hero-grid">
           <div className="hero-aurora" aria-hidden="true"><i/><i/><i/></div>
           <div className="hero-manifesto">
-            <span className="eyebrow">NEW SEASON • EVERYDAY ELEVATED</span>
+            <span className="eyebrow"> • EVERYDAY ELEVATED</span>
             <h1 className="reveal-h1" aria-label="Find your kind of good."><span className="mask"><span>FIND</span></span><span className="mask"><span>YOUR</span></span><span className="mask"><span>KIND</span></span><span className="mask"><em>OF GOOD.</em></span></h1>
-            <p className="hero-sub">Thirty things worth keeping. Curated in Ellisras and delivered to your door in Lephalale.</p>
             <div className="hero-actions">
               <a href="/?view=index" onClick={e=>{e.preventDefault(); handleViewEverything();}} className="btn-black magnetic">SHOP THE INDEX <ArrowUpRight size={16}/></a>
             </div>
