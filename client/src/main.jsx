@@ -1,8 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback, useId } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { Search, ShoppingBag, ArrowUpRight, Plus, Minus, X, Menu, Check, ShieldCheck, Truck, RotateCcw, PackageCheck, UserRound, MapPin, Clock, FileText, AlertTriangle, Bell, Tag, Ban, MessageCircle, Printer, TrendingUp, DollarSign, Users, Crown, Eye, Archive, Strikethrough, MoreHorizontal } from 'lucide-react';
+import { Search, ShoppingBag, ArrowUpRight, Plus, Minus, X, Menu, Check, ShieldCheck, Truck, RotateCcw, PackageCheck, UserRound, MapPin, Clock, FileText, AlertTriangle, Bell, Tag, Ban, MessageCircle, Printer, TrendingUp, DollarSign, Users, Crown, Eye, Archive, Strikethrough, MoreHorizontal, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, ChevronDown, Home as HomeIcon, LayoutGrid, Heart } from 'lucide-react';
 import './styles.css';
+import './polish.css'; // NEW: glass, radius, responsive + animation layer. Must stay AFTER styles.css
 import { FreeDeliveryBar, TrackProgress, TopLoader, RedirectOverlay } from './ProgressBars.jsx';
 
 const RAW = (import.meta.env.VITE_API_URL || 'http://localhost:4000').replace(/\/$/, '');
@@ -12,8 +13,11 @@ const API_URL = API;
 const sortByDateDesc = (a,b) => new Date(b.created_at) - new Date(a.created_at);
 const fmt = n => new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR',maximumFractionDigits:2}).format(Number(n||0));
 const PROVINCES = ['LIMPOPO','GAUTENG','WESTERN CAPE','EASTERN CAPE','KWAZULU-NATAL','FREE STATE','MPUMALANGA','NORTH WEST','NORTHERN CAPE'];
+const LOGO = 'https://i.im.ge/QQwblAT/urban-cart-logo-cutout.png';
+const REVIEWS_STEP = 3;   // reviews shown at first, and per "show more" tap
+const REVIEWS_MAX = 12;   // hard ceiling of reviews ever rendered on a product page
 
-// === FIX B: STATUS MAP & SAFE HELPER ===
+// === STATUS MAP & SAFE HELPER ===
 const STATUS_MAP = {
   'Order Placed':'pending',
   'Processing':'processing',
@@ -71,6 +75,7 @@ async function api(path, options={}) {
 
 
 function getCartKey(user){ return `uc_cart_${user?.id || 'guest'}`; }
+const wishKey = u => u ? `uc_wishlist_${u.id}` : 'uc_wishlist';
 
 function normCartItem(r){
   const size = r.selectedSize ?? r.selected_size ?? r.size ?? '';
@@ -80,7 +85,7 @@ function normCartItem(r){
     id: r.product_id || r.id,
     product_id: r.product_id || r.id,
     quantity: Number(r.quantity || 1),
-    // ✅ always save BOTH names so every part of your code finds it
+    // always save BOTH names so every part of your code finds it
     selectedSize: size,
     selected_size: size,
     size: size,
@@ -165,14 +170,43 @@ function printDoc(html){
   setTimeout(()=>w.print(), 400);
 }
 
+/* ---------- Forgiving search: ignores case/accents and tolerates one typo ---------- */
+const norm = s => String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function withinOne(a,b){
+  if(a===b) return true;
+  const la=a.length, lb=b.length;
+  if(Math.abs(la-lb)>1) return false;
+  let i=0,j=0,edits=0;
+  while(i<la && j<lb){
+    if(a[i]===b[j]){ i++; j++; continue; }
+    if(++edits>1) return false;
+    if(la>lb) i++; else if(lb>la) j++; else { i++; j++; }
+  }
+  return edits + (la-i) + (lb-j) <= 1;
+}
+function matchesSearch(p,q){
+  const tokens = norm(q).split(/\s+/).filter(Boolean);
+  if(!tokens.length) return true;
+  const hay = norm(`${p.name} ${p.description||''} ${p.category||''}`);
+  const words = hay.split(/[^a-z0-9]+/).filter(Boolean);
+  return tokens.every(t => hay.includes(t) || (t.length>=4 && words.some(w=>withinOne(w,t))));
+}
+
+/* ---------- Navigation: every page gets its own URL, Back really goes back ---------- */
+const navIdx = () => (window.history.state && window.history.state.idx) || 0;
+function pushView(view, pid){
+  const u = new URL(window.location.href);
+  u.searchParams.delete('p'); u.searchParams.delete('view');
+  if(view==='product') u.searchParams.set('p', pid);
+  else if(view!=='home') u.searchParams.set('view', view);
+  const next = u.pathname + u.search + u.hash;
+  if(next === window.location.pathname + window.location.search + window.location.hash) return;
+  try{ window.history.pushState({uc:1, idx:navIdx()+1, view, pid}, '', next); }catch{}
+}
+const prefersReduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /* =====================================================================
-   CRAFT PACK - interaction components (from the two reels)
-   Reel 1: toggle squash, hold to confirm, magnetic button, tap pill glide,
-           skeleton handoff, button to progress, origin-aware menu,
-           search expand, velocity tilt, liquid heart
-   Reel 2: pulse to confirm, expand the same element, crossfade icons w blur,
-           rubber band past the edge, reveal with masks, stage the focus,
-           frequency of use, Fitts's law, Hick's law, Doherty threshold
+   CRAFT PACK - interaction components
    ===================================================================== */
 
 // Toggle squash - the knob stretches while pressed, then springs across
@@ -228,7 +262,7 @@ function HoldButton({onConfirm, children, className='', style, duration=900, dis
   );
 }
 
-// Tap pill glide - one highlight slides between the filter pills
+// Tap pill glide - one highlight slides between the filter pills (and scrolls the active pill into view)
 function PillGlide({options, value, onChange, className='filter-pills'}){
   const ref = useRef(null);
   const [g,setG] = useState({x:0,y:0,w:0,h:0,ready:false});
@@ -241,12 +275,15 @@ function PillGlide({options, value, onChange, className='filter-pills'}){
   useEffect(()=>{
     window.addEventListener('resize',measure);
     document.fonts?.ready?.then(measure);
-    return ()=>window.removeEventListener('resize',measure);
+    let ro;
+    if('ResizeObserver' in window && ref.current){ ro = new ResizeObserver(measure); ro.observe(ref.current); }
+    return ()=>{ window.removeEventListener('resize',measure); ro?.disconnect(); };
   },[measure]);
   return (
-    <div ref={ref} className={`${className} glide-wrap ${g.ready?'ready':''}`}>
+    <div ref={ref} role="tablist" className={`${className} glide-wrap ${g.ready?'ready':''}`}>
       {g.ready && <span className="glide" style={{transform:`translate(${g.x}px,${g.y}px)`, width:g.w, height:g.h}}/>}
-      {options.map(c=><button key={c} className={value===c?'filter-pill active':'filter-pill'} onClick={()=>onChange(c)}>{c}</button>)}
+      {options.map(c=><button key={c} role="tab" aria-selected={value===c} className={value===c?'filter-pill active':'filter-pill'}
+        onClick={e=>{ onChange(c); e.currentTarget.scrollIntoView?.({inline:'center', block:'nearest', behavior:'smooth'}); }}>{c}</button>)}
     </div>
   );
 }
@@ -266,7 +303,7 @@ const HEART_PATH = 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3
 function HeartButton({active, onToggle, size=18, className=''}){
   const id = 'h' + useId().replace(/[^a-zA-Z0-9]/g,'');
   return (
-    <button type="button" aria-pressed={active} aria-label={active?'Remove from saved':'Save for later'}
+    <button type="button" aria-pressed={active} aria-label={active?'Remove from saved':'Save for later'} title={active?'Saved':'Save for later'}
       className={`heart-btn ${active?'on':''} ${className}`}
       onClick={e=>{ e.stopPropagation(); onToggle(); }}>
       <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
@@ -308,12 +345,247 @@ function SkeletonCard(){
   );
 }
 
-// Global pointer effects: origin-aware modals, velocity tilt, magnetic buttons, rubber band
+/* ---------- NEW: scroll reveal, count-up, back-to-top, gallery, lightbox, search, filters, back bar ---------- */
+
+// Scroll reveal - sections fade + rise as they enter the screen
+function Reveal({children, className='', as:Tag='div', delay=0}){
+  const ref = useRef(null);
+  const [on,setOn] = useState(false);
+  useEffect(()=>{
+    const el = ref.current;
+    if(!el) return;
+    if(!('IntersectionObserver' in window) || prefersReduced()){ setOn(true); return; }
+    const io = new IntersectionObserver(([e])=>{ if(e.isIntersecting){ setOn(true); io.disconnect(); } }, {threshold:.12, rootMargin:'0px 0px -6% 0px'});
+    io.observe(el);
+    return ()=>io.disconnect();
+  },[]);
+  return <Tag ref={ref} className={`reveal ${on?'in':''} ${className}`} style={{'--d':`${delay}ms`}}>{children}</Tag>;
+}
+
+// Count-up numbers - tick up when scrolled into view
+function CountUp({to=0, duration=1200}){
+  const ref = useRef(null);
+  const [v,setV] = useState(0);
+  useEffect(()=>{
+    const el = ref.current;
+    if(!el) return;
+    if(prefersReduced() || !('IntersectionObserver' in window)){ setV(to); return; }
+    let raf=0;
+    const io = new IntersectionObserver(([e])=>{
+      if(!e.isIntersecting) return;
+      io.disconnect();
+      const t0 = performance.now();
+      const step = t=>{
+        const k = Math.min((t-t0)/duration,1);
+        setV(Math.round(to * (1 - Math.pow(1-k,3))));
+        if(k<1) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    },{threshold:.4});
+    io.observe(el);
+    return ()=>{ io.disconnect(); cancelAnimationFrame(raf); };
+  },[to,duration]);
+  return <span ref={ref}>{v}</span>;
+}
+
+// Back to top - floats with the screen, shows scroll progress as a ring
+function BackToTop({lift=false}){
+  const [y,setY] = useState(0);
+  const [p,setP] = useState(0);
+  useEffect(()=>{
+    let raf=0;
+    const on = ()=>{
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(()=>{
+        const h = document.documentElement;
+        const max = h.scrollHeight - h.clientHeight;
+        setY(window.scrollY);
+        setP(max>0 ? Math.min(window.scrollY/max,1) : 0);
+      });
+    };
+    on();
+    window.addEventListener('scroll',on,{passive:true});
+    window.addEventListener('resize',on);
+    return ()=>{ cancelAnimationFrame(raf); window.removeEventListener('scroll',on); window.removeEventListener('resize',on); };
+  },[]);
+  const C = 2*Math.PI*21;
+  return (
+    <button type="button" className={`to-top${y>420?' show':''}${lift?' lift':''}`} aria-label="Back to top" title="Back to top"
+      onClick={()=>window.scrollTo({top:0, behavior: prefersReduced() ? 'auto' : 'smooth'})}>
+      <svg viewBox="0 0 48 48" className="to-top-ring" aria-hidden="true">
+        <circle cx="24" cy="24" r="21" className="trk"/>
+        <circle cx="24" cy="24" r="21" className="bar" style={{strokeDasharray:C, strokeDashoffset:C*(1-p)}}/>
+      </svg>
+      <ArrowUp size={16}/><span className="to-top-lbl">TOP</span>
+    </button>
+  );
+}
+
+// Product gallery - swipe on phones (scroll-snap), arrows + thumbnails on big screens
+function Gallery({images, name, badge, onZoom}){
+  const track = useRef(null);
+  const [i,setI] = useState(0);
+  const first = images[0];
+  useEffect(()=>{ setI(0); if(track.current) track.current.scrollTo({left:0, behavior:'auto'}); },[first, images.length]);
+  const go = useCallback(n=>{
+    const el = track.current; if(!el) return;
+    const k = Math.max(0, Math.min(images.length-1, n));
+    el.scrollTo({left:k*el.clientWidth, behavior: prefersReduced() ? 'auto' : 'smooth'});
+  },[images.length]);
+  const onScroll = ()=>{
+    const el = track.current; if(!el || !el.clientWidth) return;
+    const k = Math.round(el.scrollLeft/el.clientWidth);
+    if(k!==i) setI(k);
+  };
+  const many = images.length>1;
+  return (
+    <div className="gallery" tabIndex={0} role="region" aria-roledescription="carousel" aria-label={`${name} photos`}
+      onKeyDown={e=>{ if(e.key==='ArrowRight'){ e.preventDefault(); go(i+1);} if(e.key==='ArrowLeft'){ e.preventDefault(); go(i-1);} }}>
+      {badge}
+      <div className="gallery-track" ref={track} onScroll={onScroll}>
+        {images.map((src,k)=>(
+          <div className="gallery-slide" key={src+k} aria-roledescription="slide" aria-label={`${k+1} of ${images.length}`}>
+            <img src={src} alt={`${name} - photo ${k+1}`} draggable={false} loading={k===0?'eager':'lazy'}
+              onClick={()=>onZoom(k)} style={k===0 ? {viewTransitionName:'product-hero'} : undefined}/>
+          </div>
+        ))}
+      </div>
+      {many && <>
+        <button type="button" className="gal-arrow prev" aria-label="Previous photo" onClick={()=>go(i-1)} disabled={i===0}><ChevronLeft size={20}/></button>
+        <button type="button" className="gal-arrow next" aria-label="Next photo" onClick={()=>go(i+1)} disabled={i===images.length-1}><ChevronRight size={20}/></button>
+        <div className="gal-count" aria-live="polite">{i+1} / {images.length}</div>
+        <div className="gal-dots" role="tablist" aria-label="Choose photo">
+          {images.map((_,k)=><button key={k} type="button" role="tab" aria-selected={k===i} aria-label={`Photo ${k+1}`} className={k===i?'on':''} onClick={()=>go(k)}/>)}
+        </div>
+        <div className="gal-hint" aria-hidden="true"><ChevronLeft size={12}/> SWIPE <ChevronRight size={12}/></div>
+        <div className="gal-thumbs">
+          {images.map((src,k)=><button key={k} type="button" className={k===i?'on':''} aria-label={`Show photo ${k+1}`} onClick={()=>go(k)}><img src={src} alt="" loading="lazy" draggable={false}/></button>)}
+        </div>
+      </>}
+    </div>
+  );
+}
+
+// Full-screen zoom with arrows, swipe, keyboard
+function Lightbox({images, index, name, onClose, onIndex}){
+  const t = useRef(null);
+  useEffect(()=>{
+    const k = e=>{
+      if(e.key==='Escape') onClose();
+      if(e.key==='ArrowRight') onIndex(Math.min(images.length-1, index+1));
+      if(e.key==='ArrowLeft') onIndex(Math.max(0, index-1));
+    };
+    window.addEventListener('keydown',k);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return ()=>{ window.removeEventListener('keydown',k); document.body.style.overflow = prev; };
+  },[index, images.length, onClose, onIndex]);
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={`${name} photos`} onClick={onClose}
+      onTouchStart={e=>{ t.current = e.touches[0].clientX; }}
+      onTouchEnd={e=>{
+        if(t.current==null) return;
+        const dx = e.changedTouches[0].clientX - t.current; t.current = null;
+        if(Math.abs(dx)>50) onIndex(dx<0 ? Math.min(images.length-1,index+1) : Math.max(0,index-1));
+      }}>
+      <button type="button" className="lb-close" onClick={onClose} aria-label="Close photo"><X size={16}/> CLOSE</button>
+      {index>0 && <button type="button" className="lb-nav prev" aria-label="Previous photo" onClick={e=>{e.stopPropagation(); onIndex(index-1);}}><ChevronLeft size={22}/></button>}
+      {index<images.length-1 && <button type="button" className="lb-nav next" aria-label="Next photo" onClick={e=>{e.stopPropagation(); onIndex(index+1);}}><ChevronRight size={22}/></button>}
+      <img key={index} src={images[index]} alt={`${name} - photo ${index+1}`} onClick={e=>e.stopPropagation()}/>
+      {images.length>1 && <div className="lb-thumbs" onClick={e=>e.stopPropagation()}>
+        {images.map((src,k)=><button key={k} type="button" className={k===index?'on':''} aria-label={`Photo ${k+1}`} onClick={()=>onIndex(k)}><img src={src} alt=""/></button>)}
+      </div>}
+    </div>
+  );
+}
+
+// One search box for every screen size: pill on desktop, expands over the header on phones
+function SearchBox({value, onChange, onSubmit, products, onPick, mobileOpen, onMobileClose}){
+  const ref = useRef(null);
+  const [focus,setFocus] = useState(false);
+  useEffect(()=>{ if(mobileOpen) ref.current?.focus(); },[mobileOpen]);
+  const results = useMemo(()=> value.trim().length>=2 ? products.filter(p=>matchesSearch(p,value)).slice(0,5) : [], [products,value]);
+  const showDrop = focus && value.trim().length>=2;
+  return (
+    <div className={`search-box${mobileOpen?' open':''}${focus?' focus':''}`} role="search">
+      <label className="search-pill">
+        <Search size={14} aria-hidden="true"/>
+        <input ref={ref} value={value} onChange={e=>onChange(e.target.value)} placeholder="SEARCH" aria-label="Search products"
+          enterKeyHint="search" autoComplete="off" spellCheck={false}
+          onFocus={()=>setFocus(true)} onBlur={()=>setTimeout(()=>setFocus(false),170)}
+          onKeyDown={e=>{
+            if(e.key==='Enter'){ e.preventDefault(); onSubmit(); ref.current?.blur(); }
+            if(e.key==='Escape'){ if(value) onChange(''); else { ref.current?.blur(); onMobileClose(); } }
+          }}/>
+        {value
+          ? <button type="button" className="search-clear" aria-label="Clear search" onMouseDown={e=>e.preventDefault()} onClick={()=>{ onChange(''); ref.current?.focus(); }}><X size={12}/></button>
+          : <kbd aria-hidden="true">⌘K</kbd>}
+      </label>
+      <button type="button" className="search-close" aria-label="Close search" onClick={onMobileClose}><X size={16}/></button>
+      {showDrop && (
+        <div className="search-drop" role="listbox" onMouseDown={e=>e.preventDefault()}>
+          {!results.length && <div className="sd-empty">No matches for “{value.trim()}”. Try another word.</div>}
+          {results.map(p=>(
+            <button key={p.id} type="button" role="option" className="sd-item" onClick={()=>onPick(p)}>
+              <img src={p.image_url} alt="" loading="lazy"/>
+              <span><b>{p.name}</b><small>{p.category}</small></span>
+              <i>{fmt(effectivePrice(p))}</i>
+            </button>
+          ))}
+          {results.length>0 && <button type="button" className="sd-all" onClick={onSubmit}>SEE ALL RESULTS <ArrowUpRight size={13}/></button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Category pills + saved + sort. Scrolls sideways on phones, wraps neatly on desktop. No price filters.
+function FilterBar({options, value, onChange, savedOnly, onToggleSaved, savedCount, sort, onSort, count, onReset}){
+  const dirty = value!=='All' || savedOnly || sort!=='featured';
+  return (
+    <div className="filter-bar" role="region" aria-label="Filter products">
+      <div className="filter-scroll"><PillGlide options={options} value={value} onChange={onChange}/></div>
+      <div className="filter-tools">
+        <button type="button" className={`tool-chip${savedOnly?' on':''}`} aria-pressed={savedOnly} onClick={onToggleSaved}>
+          <Heart size={13}/> SAVED <b>{savedCount}</b>
+        </button>
+        <label className="sort-select">
+          <span className="sr-only">Sort products</span>
+          <select value={sort} onChange={e=>onSort(e.target.value)}>
+            <option value="featured">Featured</option>
+            <option value="newest">Newest</option>
+            <option value="name">Name: A to Z</option>
+            <option value="name-desc">Name: Z to A</option>
+          </select>
+          <ChevronDown size={14} aria-hidden="true"/>
+        </label>
+        {dirty && <button type="button" className="tool-chip reset" onClick={onReset}><X size={12}/> RESET</button>}
+        <span className="result-count" aria-live="polite">{count} {count===1?'ITEM':'ITEMS'}</span>
+      </div>
+    </div>
+  );
+}
+
+// Easy-to-find Back button + breadcrumb trail (sticky glass strip under the header)
+function BackBar({onBack, label='BACK', crumbs=[]}){
+  return (
+    <div className="backbar">
+      <button type="button" className="back-btn" onClick={onBack}><ArrowLeft size={16}/><span>{label}</span></button>
+      <nav className="crumbs" aria-label="Breadcrumb">
+        {crumbs.map((c,i)=> c.onClick
+          ? <button key={i} type="button" className="crumb" onClick={c.onClick}>{c.label}</button>
+          : <span key={i} className="crumb current" aria-current="page">{c.label}</span>)}
+      </nav>
+    </div>
+  );
+}
+
+// Global pointer effects: origin-aware modals, velocity tilt, card spotlight, hero parallax, magnetic buttons, rubber band
 function useCraftEffects(){
   useEffect(()=>{
     const root = document.documentElement;
     const fine = window.matchMedia('(hover:hover) and (pointer:fine)').matches;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduce = prefersReduced();
 
     // Origin-aware: modals grow from where you tapped
     const onDown = e=>{ root.style.setProperty('--ox', e.clientX+'px'); root.style.setProperty('--oy', e.clientY+'px'); };
@@ -325,7 +597,15 @@ function useCraftEffects(){
     const onMove = e=>{
       if(!fine || reduce || e.pointerType !== 'mouse') return;
 
-      // Velocity tilt: lean with the pointer's position and how fast it's moving
+      // Hero parallax: layers drift with the pointer
+      const hero = e.target.closest?.('.hero-grid');
+      if(hero){
+        const r = hero.getBoundingClientRect();
+        hero.style.setProperty('--px', (((e.clientX-r.left)/r.width)-.5).toFixed(3));
+        hero.style.setProperty('--py', (((e.clientY-r.top)/r.height)-.5).toFixed(3));
+      }
+
+      // Velocity tilt + spotlight: lean with the pointer, with a soft light that follows it
       const card = e.target.closest?.('.grid .card:not(.skeleton-card)');
       if(tiltEl && tiltEl !== card) resetTilt(tiltEl);
       tiltEl = card || null;
@@ -339,6 +619,8 @@ function useCraftEffects(){
         const lean = Math.max(-6, Math.min(6, vx * 5));
         card.style.setProperty('--rx', (-py * 6).toFixed(2) + 'deg');
         card.style.setProperty('--ry', (px * 8 + lean).toFixed(2) + 'deg');
+        card.style.setProperty('--sx', ((px+.5)*100).toFixed(1) + '%');
+        card.style.setProperty('--sy', ((py+.5)*100).toFixed(1) + '%');
       }
 
       // Magnetic buttons: pulled a few pixels toward the pointer when near
@@ -381,7 +663,6 @@ function useCraftEffects(){
 
 function App(){
  const [products,setProducts]=useState([]),[category,setCategory]=useState('All'),[search,setSearch]=useState(''),[cart,setCart]=useState([]),[cartOpen,setCartOpen]=useState(false),[checkoutOpen,setCheckoutOpen]=useState(false),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[menuOpen,setMenuOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[authMode,setAuthMode]=useState('login'),[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('uc_user')||'null')),[orders,setOrders]=useState([]),[adminOpen,setAdminOpen]=useState(false),[adminOrders,setAdminOrders]=useState([]),[adminUsers,setAdminUsers]=useState([]),[busy,setBusy]=useState(false),[selectedProduct,setSelectedProduct]=useState(null),[showAll,setShowAll]=useState(false);
- const [returnToFullIndex,setReturnToFullIndex]=useState(false);
  const [activeTab,setActiveTab]=useState('shop');
  const [searchOpen,setSearchOpen]=useState(false);
  const [checkoutError,setCheckoutError]=useState('');
@@ -390,7 +671,7 @@ function App(){
  const [cancelModal,setCancelModal]=useState(null);
  const [cancelReason,setCancelReason]=useState('');
  const [cartLoaded, setCartLoaded] = useState(false);
- const [lightboxImg,setLightboxImg]=useState(null);
+ const [lightboxIdx,setLightboxIdx]=useState(null);
  const [redirecting, setRedirecting] = useState(false);
  const [editData,setEditData]=useState({delivery_status:'Order Placed', current_location:'Warehouse - Lephalale', eta:'1-2 business days', tracking_note:''});
  const [form,setForm]=useState(
@@ -416,8 +697,8 @@ function App(){
  const [adminTab,setAdminTab]=useState('dashboard');
  const [prodForm,setProdForm]=useState({name:'',category:'Tech',price:'',sale_price:'',is_bestseller: 0, on_sale:false,stock:'',description:'',image_url:'',images:['','','',''],is_active:true,unit:'none',unit_value:'', colors:'', sizes:'', has_colors:false, has_sizes:false});
  const [categories, setCategories] = useState([]);
-const [catName, setCatName] = useState('');
-const [editingCatId, setEditingCatId] = useState(null);
+ const [catName, setCatName] = useState('');
+ const [editingCatId, setEditingCatId] = useState(null);
  const [editingId,setEditingId]=useState(null);
  const [orderFilter,setOrderFilter]=useState('all');
  const [userSearch,setUserSearch]=useState('');
@@ -426,40 +707,47 @@ const [editingCatId, setEditingCatId] = useState(null);
  const [phoneVerified, setPhoneVerified] = useState(false);
  const [phoneVerifiedToken, setPhoneVerifiedToken] = useState('');
  const [otpStatus, setOtpStatus] = useState('');
- const [galleryIndex, setGalleryIndex] = useState(0);
  const [selectedSize, setSelectedSize] = useState('');
  const [reviews, setReviews] = useState([]);
+ const [reviewsShown, setReviewsShown] = useState(REVIEWS_STEP);
  const [reviewRating, setReviewRating] = useState(5);
  const [reviewComment, setReviewComment] = useState('');
  const [reviewMsg, setReviewMsg] = useState('');
  const [adminReviews, setAdminReviews] = useState([]);
  const [selectedColor, setSelectedColor] = useState('');
  const [variantError, setVariantError] = useState('');
+ const [deletePw, setDeletePw] = useState('');
  const [cookieConsent, setCookieConsent] = useState(() => localStorage.getItem('uc_cookie_consent') === 'yes');
 
  // === CRAFT PACK state ===
- const [wishlist, setWishlist] = useState(()=>{ try{ return JSON.parse(localStorage.getItem('uc_wishlist')||'[]'); }catch{ return []; } });
+ // Saved items: instant from this device, then synced with the database once signed in
+ const [wishlist, setWishlist] = useState(()=>{ try{ const u=JSON.parse(localStorage.getItem('uc_user')||'null'); return JSON.parse(localStorage.getItem(wishKey(u))||'[]'); }catch{ return []; } });
  const [savedOnly, setSavedOnly] = useState(false);
+ const [recent, setRecent] = useState(()=>{ try{ return JSON.parse(localStorage.getItem('uc_recent')||'[]'); }catch{ return []; } });
  const [justAdded, setJustAdded] = useState(null);          // pulse to confirm
  const reviewCache = useRef({});                             // Doherty: warm reviews before the click
  const cartOpens = useRef((()=>{ try{ return Number(sessionStorage.getItem('uc_cart_opens')||0); }catch{ return 0; } })()); // frequency of use
+ const scrollMemo = useRef(0);
+ const productsRef = useRef([]);
+ const selectedIdRef = useRef(null);
+ const urlApplied = useRef(false);
  useCraftEffects();
 
- // === FIX A: Forgot password states ===
+ // === Forgot password states ===
  const [forgotOpen,setForgotOpen]=useState(false);
  const [adminLoading, setAdminLoading] = useState(false);
  const [forgotEmail,setForgotEmail]=useState('');
- const [forgotMessage,setForgotMessage]=useState('');
  const categoryOptions = ['All', ...categories.map(c => c.name)];
  const [indexFilter, setIndexFilter] = useState('All');
  const [indexSort, setIndexSort] = useState('featured');
  const [resetToken, setResetToken] = useState(null);
  const [resetOpen, setResetOpen] = useState(false);
- const [newPassword, setNewPassword] = useState('');
- const [resetMessage, setResetMessage] = useState('');
  const [forgotStatus, setForgotStatus] = useState('');
  const [resetPassword, setResetPassword] = useState('');
  const [resetStatus, setResetStatus] = useState('');
+
+ productsRef.current = products;
+ selectedIdRef.current = selectedProduct?.id ?? null;
 
   useEffect(()=>{
     const params = new URLSearchParams(window.location.search);
@@ -513,7 +801,7 @@ useEffect(() => {
   if (user) {
     api('/cart/mine').then(dbRows => {
       if (Array.isArray(dbRows) && dbRows.length) {
-        // ✅ normalise size/colour + merge duplicate DB rows
+        // normalise size/colour + merge duplicate DB rows
         const mapped = dedupeCart(dbRows.map(r => ({
           id: r.product_id,
           product_id: r.product_id,
@@ -543,7 +831,6 @@ useEffect(() => {
       setCartLoaded(true);
     }).catch(() => {
       // Keep the local bag - don't wipe it on 401 / network error
-      // ✅ also dedupe the local bag, so refresh doesn't stack it
       try {
         const saved = JSON.parse(localStorage.getItem(key) || '[]');
         setCart(dedupeCart(saved));
@@ -551,7 +838,6 @@ useEffect(() => {
       setCartLoaded(true);
     });
   } else {
-    // ✅ guest: dedupe local bag too
     try {
       const saved = JSON.parse(localStorage.getItem(key) || '[]');
       setCart(dedupeCart(saved));
@@ -569,6 +855,40 @@ useEffect(() => {
       setAccountOpen(true);
       setAuthMode('login');
     });
+  },[]);
+
+  // === SAVED ITEMS <-> DATABASE ===
+  // Signed in: load hearts from the DB (and merge anything tapped as a guest). Signed out: use this device's list.
+  useEffect(()=>{
+    if(!user){
+      try{ setWishlist(JSON.parse(localStorage.getItem('uc_wishlist')||'[]')); }catch{ setWishlist([]); }
+      return;
+    }
+    let cancelled = false;
+    (async ()=>{
+      let guest = [];
+      try{ guest = JSON.parse(localStorage.getItem('uc_wishlist')||'[]'); }catch{}
+      try{
+        const ids = guest.length
+          ? await api('/wishlist/merge',{method:'POST', body:JSON.stringify({ids:guest})})
+          : await api('/wishlist/mine');
+        if(cancelled || !Array.isArray(ids)) return;
+        setWishlist(ids);
+        try{ localStorage.setItem(wishKey(user), JSON.stringify(ids)); if(guest.length) localStorage.removeItem('uc_wishlist'); }catch{}
+      }catch{
+        if(cancelled) return;
+        try{ setWishlist(JSON.parse(localStorage.getItem(wishKey(user))||'[]')); }catch{}
+      }
+    })();
+    return ()=>{ cancelled = true; };
+  },[user]);
+
+  // === History + one URL per page ===
+  useEffect(()=>{
+    try{ window.history.scrollRestoration = 'manual'; }catch{}
+    if(!window.history.state || !window.history.state.uc){
+      try{ window.history.replaceState({uc:1, idx:0}, '', window.location.href); }catch{}
+    }
   },[]);
 
 
@@ -632,7 +952,7 @@ async function handleResetSubmit(e){
       setResetOpen(false);
       setResetToken('');
       setResetPassword('');
-      window.history.replaceState({}, '', '/');
+      window.history.replaceState({uc:1, idx:0}, '', '/');
     },2000);
   }catch(err){
     setResetStatus('❌ ' + err.message);
@@ -640,7 +960,7 @@ async function handleResetSubmit(e){
 }
 
   useEffect(()=>{
-    if(!cartLoaded) return; // <-- THIS is the fix, don't save [] before load finishes
+    if(!cartLoaded) return; // don't save [] before load finishes
     const key = getCartKey(user);
     localStorage.setItem(key, JSON.stringify(cart));
     localStorage.removeItem('uc_cart');
@@ -653,11 +973,10 @@ useEffect(()=>{
   if(pay === 'return'){
     if(!user) return;   // wait until we know who is signed in
     const orderId = Number(params.get('order')) || Number(localStorage.getItem('lastOrderId'));
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({uc:1, idx:0}, '', window.location.pathname);
     setActiveTab('track');
 
-    // ✅ PayFast only sends you to return_url AFTER success.
-    // Clear NOW - don't wait 20s for ITN.
+    // PayFast only sends you to return_url AFTER success. Clear NOW - don't wait 20s for ITN.
     clearCart();
     localStorage.removeItem('uc_cart_backup');
     localStorage.removeItem('lastOrderId');
@@ -685,7 +1004,7 @@ useEffect(()=>{
   }
 
   if(pay === 'cancel'){
-    const cancelledOrderId = params.get('order') || localStorage.getItem('lastOrderId');
+    const cancelledOrderId = params.get('order') || params.get('orderId') || localStorage.getItem('lastOrderId');
     if(cancelledOrderId){
       api(`/orders/${cancelledOrderId}/cancel`, {method:'POST'}).catch(()=>{});
       localStorage.removeItem('lastOrderId');
@@ -699,13 +1018,26 @@ useEffect(()=>{
       }
     }catch{}
     setNotice('Payment cancelled - order cancelled. Your items are still in your bag.');
-    window.history.replaceState({}, '', window.location.pathname);
+    window.history.replaceState({uc:1, idx:0}, '', window.location.pathname);
     loadTracking();
   }
 },[user]);
 
  useEffect(()=>{api('/products').then((rows)=>{ if(Array.isArray(rows)&&rows.length) setProducts(rows); }).catch(()=>{}).finally(()=>setLoading(false));},[]);
- 
+
+ // Open the page named in the URL (?p=12 / ?view=index) once products are here - shared links just work
+ useEffect(()=>{
+   if(urlApplied.current || loading) return;
+   urlApplied.current = true;
+   const q = new URLSearchParams(window.location.search);
+   const pid = Number(q.get('p')); const view = q.get('view');
+   if(pid){
+     const p = products.find(x=>x.id===pid);
+     if(p){ showProductState(p); fetchReviews(p); }
+   } else if(view==='index'){ setShowAll(true); }
+   else if(view==='track'){ setActiveTab('track'); }
+ },[loading, products]);
+
  useEffect(()=>{
    if(user){
      setForm(f=>({...f, full_name: user.name || f.full_name, email: user.email || f.email }));
@@ -719,13 +1051,13 @@ useEffect(()=>{
 
  useEffect(()=>{if(notice){const t=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(t);}},[notice]);
 
- // === FIX C: Cmd+K focus search ===
+ // Cmd/Ctrl+K focuses search on desktop and opens it on phones
  useEffect(()=>{
    const onKey = (e)=>{
      if((e.metaKey || e.ctrlKey) && e.key.toLowerCase()==='k'){
        e.preventDefault();
-       const desktop = document.querySelector('.desktop-search input');
-       if(desktop){ desktop.focus(); }
+       const input = document.querySelector('.search-box input');
+       if(input && input.offsetParent !== null){ input.focus(); }
        else { setSearchOpen(true); }
      }
    };
@@ -739,42 +1071,68 @@ useEffect(()=>{
   return () => window.removeEventListener('pageshow', onShow);
 }, []);
 
- const visible=useMemo(()=>{
-  let list = products.filter(p => 
-    (indexFilter==='All' || (p.category||'').toLowerCase()===indexFilter.toLowerCase()) &&
-    `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(search.toLowerCase())
-  );
-  if(indexSort==='price-low') list.sort((a,b)=>effectivePrice(a)-effectivePrice(b));
-  else if(indexSort==='price-high') list.sort((a,b)=>effectivePrice(b)-effectivePrice(a));
-  else if(indexSort==='name') list.sort((a,b)=>a.name.localeCompare(b.name));
-  else list.sort((a,b)=>(b.is_bestseller?1:0)-(a.is_bestseller?1:0) || b.id-a.id);
-  return list;
- },[products,search,indexFilter,indexSort]);
+ // Browser / phone Back button: re-open whatever page the URL names
+ const applyUrlRef = useRef(()=>{});
+ useEffect(()=>{
+   const on = ()=>applyUrlRef.current();
+   window.addEventListener('popstate', on);
+   return ()=>window.removeEventListener('popstate', on);
+ },[]);
 
- // Full Index uses category, Home uses indexFilter — keep them as ONE list
- const visibleAll = useMemo(()=>{
-  let list = products.filter(p =>
-    (category==='All' || (p.category||'').toLowerCase()===category.toLowerCase()) &&
-    (!savedOnly || wishlist.includes(p.id)) &&
-    `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(search.toLowerCase())
-  );
-  if(indexSort==='price-low') list.sort((a,b)=>effectivePrice(a)-effectivePrice(b));
-  else if(indexSort==='price-high') list.sort((a,b)=>effectivePrice(b)-effectivePrice(a));
-  else if(indexSort==='name') list.sort((a,b)=>a.name.localeCompare(b.name));
-  else list.sort((a,b)=>(b.is_bestseller?1:0)-(a.is_bestseller?1:0) || b.id-a.id);
-  return list;
- },[products,search,category,indexSort,savedOnly,wishlist]);
+ // Unique title, description and structured data per page (helps Google + shared links)
+ useEffect(()=>{
+   const base = 'Urban Cart';
+   let t = `${base} - Find your kind of good`;
+   let d = 'Curated tech, home and everyday essentials from Ellisras. Tracked delivery across Lephalale and secure PayFast checkout.';
+   if(selectedProduct){ t = `${selectedProduct.name} | ${base}`; d = String(selectedProduct.description || d).replace(/\s+/g,' ').slice(0,155); }
+   else if(activeTab==='track'){ t = `Track your order | ${base}`; }
+   else if(showAll){ t = `Shop the full index | ${base}`; }
+   document.title = t;
+   let m = document.querySelector('meta[name="description"]');
+   if(!m){ m = document.createElement('meta'); m.setAttribute('name','description'); document.head.appendChild(m); }
+   m.setAttribute('content', d);
+   let ld = document.getElementById('uc-jsonld');
+   if(!selectedProduct){ ld?.remove(); return; }
+   if(!ld){ ld = document.createElement('script'); ld.type='application/ld+json'; ld.id='uc-jsonld'; document.head.appendChild(ld); }
+   const data = {
+     '@context':'https://schema.org', '@type':'Product',
+     name: selectedProduct.name, description: d, image: getProductImages(selectedProduct), category: selectedProduct.category,
+     offers: { '@type':'Offer', priceCurrency:'ZAR', price: effectivePrice(selectedProduct).toFixed(2), availability: isOutOfStock(selectedProduct) ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock', url: window.location.href }
+   };
+   if(reviews.length){ data.aggregateRating = { '@type':'AggregateRating', ratingValue:(reviews.reduce((s,r)=>s+Number(r.rating),0)/reviews.length).toFixed(1), reviewCount: reviews.length }; }
+   ld.textContent = JSON.stringify(data);
+ },[selectedProduct, showAll, activeTab, reviews]);
 
- const count = cart.reduce((s,p)=>s+p.quantity,0), total=cart.reduce((s,p)=>s+effectivePrice(p)*p.quantity,0);  
+ const sortList = (list, sort)=>{
+   const l = [...list];
+   if(sort==='name') l.sort((a,b)=>a.name.localeCompare(b.name));
+   else if(sort==='name-desc') l.sort((a,b)=>b.name.localeCompare(a.name));
+   else if(sort==='newest') l.sort((a,b)=>b.id-a.id);
+   else l.sort((a,b)=>(b.is_bestseller?1:0)-(a.is_bestseller?1:0) || b.id-a.id);
+   return l;
+ };
+ const catMatch = (p,c)=> c==='All' || (p.category||'').toLowerCase()===c.toLowerCase();
+
+ const visible=useMemo(()=> sortList(products.filter(p =>
+    catMatch(p,indexFilter) && (!savedOnly || wishlist.includes(p.id)) && matchesSearch(p,search)
+ ), indexSort),[products,search,indexFilter,indexSort,savedOnly,wishlist]);
+
+ const visibleAll = useMemo(()=> sortList(products.filter(p =>
+    catMatch(p,category) && (!savedOnly || wishlist.includes(p.id)) && matchesSearch(p,search)
+ ), indexSort),[products,search,category,indexSort,savedOnly,wishlist]);
+
+ const savedCount = useMemo(()=>wishlist.filter(id=>products.some(p=>p.id===id)).length,[wishlist,products]);
+ const recentProducts = useMemo(()=>recent.map(id=>products.find(p=>p.id===id)).filter(Boolean),[recent,products]);
+
+ const count = cart.reduce((s,p)=>s+p.quantity,0), total=cart.reduce((s,p)=>s+effectivePrice(p)*p.quantity,0);
  const isLephalaleDelivery = form.province === 'LIMPOPO' && ['0555','0556','0557'].includes((form.postal_code || '').trim());
  const deliveryFee = !isLephalaleDelivery ? 0 : total >= 1000 ? 0 : 60;
- const grandTotal = total + deliveryFee;  
+ const grandTotal = total + deliveryFee;
  const setField=(k,v)=>{setForm(f=>({...f,[k]:v})); setCheckoutError(''); };
  const hasOrders = trackingOrders.length > 0 || orders.length > 0;
 
  // Stage the focus: when a modal or drawer is open, the page behind steps back
- // (lightbox is excluded - it lives inside <main> and must stay fixed to the screen)
- const staged = cartOpen || checkoutOpen || accountOpen || adminOpen || showTerms || forgotOpen || resetOpen;
+ const staged = cartOpen || checkoutOpen || accountOpen || adminOpen || showTerms || forgotOpen || resetOpen || lightboxIdx!==null;
 
  const analytics = useMemo(()=>{
    const todayStr = new Date().toISOString().slice(0,10);
@@ -811,10 +1169,36 @@ function openCart(){
   setCartOpen(true);
 }
 
-function toggleWish(p){
-  const next = wishlist.includes(p.id) ? wishlist.filter(x=>x!==p.id) : [...wishlist, p.id];
+// Saved items: optimistic, then written to the database when signed in
+async function toggleWish(p){
+  const was = wishlist.includes(p.id);
+  const prev = wishlist;
+  const next = was ? wishlist.filter(x=>x!==p.id) : [p.id, ...wishlist];
   setWishlist(next);
-  try{ localStorage.setItem('uc_wishlist', JSON.stringify(next)); }catch{}
+  try{ localStorage.setItem(wishKey(user), JSON.stringify(next)); }catch{}
+  if(!user){
+    if(!was && !localStorage.getItem('uc_wish_hint')){
+      setNotice('Saved on this device. Sign in to keep your favourites on every device.');
+      try{ localStorage.setItem('uc_wish_hint','1'); }catch{}
+    }
+    return;
+  }
+  try{
+    await api(`/wishlist/${p.id}`, {method: was ? 'DELETE' : 'PUT'});
+  }catch(e){
+    if(e.message === 'SESSION_EXPIRED') return;
+    setWishlist(prev);
+    try{ localStorage.setItem(wishKey(user), JSON.stringify(prev)); }catch{}
+    setNotice('Could not save that - please try again.');
+  }
+}
+
+function pushRecent(id){
+  setRecent(old=>{
+    const n = [id, ...old.filter(x=>x!==id)].slice(0,8);
+    try{ localStorage.setItem('uc_recent', JSON.stringify(n)); }catch{}
+    return n;
+  });
 }
 
 // Doherty threshold: start loading reviews the moment a card is hovered or touched
@@ -824,26 +1208,31 @@ function prefetchReviews(p){
   api(`/products/${p.id}/reviews`).then(r=>{ reviewCache.current[p.id] = Array.isArray(r) ? r : []; }).catch(()=>{ delete reviewCache.current[p.id]; });
 }
 
+function fetchReviews(p){
+  api(`/products/${p.id}/reviews`)
+    .then(r=>{ reviewCache.current[p.id] = r; if(selectedIdRef.current===p.id) setReviews(r); })
+    .catch(()=>{ if(!reviewCache.current[p.id] && selectedIdRef.current===p.id) setReviews([]); });
+}
+
 async function add(p){
     const size = p.selectedSize || selectedSize || '';
     const color = p.selectedColor || selectedColor || '';
 
-    // CLEAR old error first
     setVariantError('');
 
-    if(p.unit === 'size' && !size){ 
+    if(p.unit === 'size' && !size){
       setVariantError('⚠ Please select a size first');
       setNotice(`⚠ ${p.name} needs a size — tap the product to choose one`);
-      return; 
+      return;
     }
-    if(p.colors && !color){ 
+    if(p.colors && !color){
       setVariantError('⚠ Please select a colour first');
       setNotice(`⚠ ${p.name} needs a colour — tap the product to choose one`);
-      return; 
+      return;
     }
-    if(isOutOfStock(p)){ 
-      setVariantError(`⚠ ${p.name} is out of stock`); 
-      return; 
+    if(isOutOfStock(p)){
+      setVariantError(`⚠ ${p.name} is out of stock`);
+      return;
     }
 
     setCart(old=>{
@@ -855,9 +1244,8 @@ async function add(p){
     setJustAdded(p.id);
     setTimeout(()=>setJustAdded(cur=>cur===p.id?null:cur), 1400);
 
-    // SUCCESS goes to notice, ERROR goes to variantError - never mix them
     setNotice(`${p.name} ${size ? `(Size ${size})` : ''} ${color ? `(${color})` : ''} added to bag`);
-    setTimeout(()=> setNotice(''), 3000); // auto-hide after 3s
+    setTimeout(()=> setNotice(''), 3000);
 
     if(user){
       try{ await api('/cart',{method:'POST', body:JSON.stringify({product_id:p.id, quantity:1, selectedSize:size, selectedColor:color, selected_size:size, selected_color:color})}); }catch{}
@@ -902,14 +1290,12 @@ async function removeItem(id, size='', color=''){
   const s = size || '';
   const c = color || '';
 
-  // 1. Remove from screen - match by product_id OR id, + size + colour
   setCart(old => old.filter(x => !(
     (x.product_id || x.id) === id &&
     (x.selected_size || x.selectedSize || x.size || '') === s &&
     (x.selected_color || x.selectedColor || x.color || '') === c
   )));
 
-  // 2. Remove from localStorage too
   const key = getCartKey(user);
   try {
     const saved = JSON.parse(localStorage.getItem(key) || '[]');
@@ -921,8 +1307,7 @@ async function removeItem(id, size='', color=''){
     localStorage.setItem(key, JSON.stringify(filtered));
   } catch {}
 
-  // 3. Delete from DB - MUST send size + colour in the URL
-  // DELETE body is ignored, that's why your old code failed
+  // Delete from DB - size + colour go in the URL (a DELETE body is ignored by some proxies)
   if(user){
     try{
       await api(`/cart/${id}?selected_size=${encodeURIComponent(s)}&selected_color=${encodeURIComponent(c)}`, { method:'DELETE' });
@@ -933,7 +1318,7 @@ async function removeItem(id, size='', color=''){
 async function clearCart(){
   setCart([]);
   const key = getCartKey(user);
-  localStorage.setItem(key, '[]'); // set to [] - don't just remove, or load effect will re-read backup
+  localStorage.setItem(key, '[]');
   localStorage.removeItem('uc_cart_backup');
   localStorage.removeItem('uc_cart');
   localStorage.removeItem('cart');
@@ -941,66 +1326,134 @@ async function clearCart(){
   if(user){ try{ await api('/cart', { method:'DELETE' }); }catch{} }
 }
 
+/* ---------- navigation ---------- */
+// Cross-fade between pages; when leaving a product, its photo shrinks back into its card ("back goes back")
+function runTransition(fn, leavingPid){
+  const canVT = typeof document.startViewTransition === 'function' && !prefersReduced();
+  if(!canVT){ fn(); return; }
+  const t = document.startViewTransition(()=>{
+    flushSync(fn);
+    if(leavingPid){
+      const img = document.querySelector(`[data-pid="${leavingPid}"] .card-img img`);
+      if(img) img.style.viewTransitionName = 'product-hero';
+    }
+  });
+  t.finished.catch(()=>{}).finally(()=>{ document.querySelectorAll('.card-img img').forEach(i=>{ i.style.viewTransitionName=''; }); });
+}
+
+function showProductState(p){
+  setSelectedProduct(p);
+  setVariantError('');
+  setSelectedSize('');
+  setSelectedColor('');
+  setActiveTab('shop');
+  setLightboxIdx(null);
+  setReviews(reviewCache.current[p.id] || []);
+  setReviewsShown(REVIEWS_STEP);
+  setReviewComment('');
+  setReviewRating(5);
+  setReviewMsg('');
+  pushRecent(p.id);
+}
+
 // Expand the same element: the card photo grows into the product photo (View Transitions API)
 function openProduct(p, ev){
   const img = ev?.currentTarget?.querySelector?.('.card-img img');
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const canVT = typeof document.startViewTransition === 'function' && img && !reduce;
-
+  if(selectedProduct === null && activeTab !== 'track') scrollMemo.current = window.scrollY;
   const apply = ()=>{
-    // ALWAYS go back to Full Index on CLOSE
-    setReturnToFullIndex(true);
-    setSelectedProduct(p);
-    setGalleryIndex(0);
-    // REMOVED: setShowAll(false) - this was the bug that sent you to Home
-    setVariantError('');
-    setSelectedSize(''); // reset every time you open a product
-    setActiveTab('shop');
-    window.scrollTo({top:0, behavior: canVT ? 'instant' : 'smooth'});
-    // REVIEWS - show warm cache straight away, then refresh below
-    setReviews(reviewCache.current[p.id] || []);
-    setSelectedColor('');
-    setReviewComment('');
-    setReviewRating(5);
-    setReviewMsg('');
+    showProductState(p);
+    window.scrollTo({top:0, behavior:'instant'});
   };
-
-  if(canVT){
+  pushView('product', p.id);
+  if(img && typeof document.startViewTransition === 'function' && !prefersReduced()){
     img.style.viewTransitionName = 'product-hero';
     const t = document.startViewTransition(()=>{ flushSync(apply); });
     t.finished.catch(()=>{}).finally(()=>{ img.style.viewTransitionName = ''; });
   } else {
     apply();
   }
-
-  api(`/products/${p.id}/reviews`)
-    .then(r=>{ reviewCache.current[p.id] = r; setReviews(r); })
-    .catch(()=>{ if(!reviewCache.current[p.id]) setReviews([]); });
+  fetchReviews(p);
 }
 
-function closeProduct(){ 
-  setSelectedProduct(null);
-  // ALWAYS go to Full Index on CLOSE, no matter where you came from
-  setShowAll(true);
-  setReturnToFullIndex(false);
+// Browser Back / forward: restore the page the URL names
+function applyUrl(){
+  const q = new URLSearchParams(window.location.search);
+  const pid = Number(q.get('p')); const view = q.get('view');
+  const leaving = selectedIdRef.current;
+  const run = ()=>{
+    setCartOpen(false); setAccountOpen(false); setMenuOpen(false); setSearchOpen(false); setLightboxIdx(null);
+    const p = pid ? productsRef.current.find(x=>x.id===pid) : null;
+    if(p){ showProductState(p); window.scrollTo({top:0, behavior:'instant'}); fetchReviews(p); return; }
+    setSelectedProduct(null);
+    if(view==='track'){ setActiveTab('track'); }
+    else { setActiveTab('shop'); setShowAll(view==='index'); }
+    window.scrollTo({top: view==='track' ? 0 : (scrollMemo.current||0), behavior:'instant'});
+  };
+  runTransition(run, (!pid && leaving) ? leaving : null);
+}
+applyUrlRef.current = applyUrl;
+
+// Real "back": previous page in this visit, or a sensible fallback if this page was opened directly
+function goBack(fallback){
+  if(navIdx() > 0){ window.history.back(); }
+  else { (fallback || handleHome)(); }
+}
+
+function handleViewEverything(){
+  setCategory('All'); setIndexFilter('All'); setSearch(''); setSavedOnly(false); setIndexSort('featured');
+  setShowAll(true); setSelectedProduct(null); setActiveTab('shop'); setSearchOpen(false); setMenuOpen(false);
+  pushView('index');
   window.scrollTo({top:0, behavior:'smooth'});
 }
+function handleHome(){
+  setShowAll(false);
+  setSelectedProduct(null);
+  setCategory('All');
+  setIndexFilter('All');
+  setSearch('');
+  setSavedOnly(false);
+  setActiveTab('shop');
+  setSearchOpen(false); setMenuOpen(false);
+  pushView('home');
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function openTrack(){
+  setSelectedProduct(null); setActiveTab('track'); setMenuOpen(false); setAccountOpen(false);
+  pushView('track');
+  loadTracking();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function openSaved(){
+  setSavedOnly(true); setCategory('All'); setIndexFilter('All'); setSearch('');
+  setShowAll(true); setSelectedProduct(null); setActiveTab('shop'); setMenuOpen(false);
+  pushView('index');
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function pickCategory(c){ setCategory(c); setIndexFilter(c); }
+function resetFilters(){ setCategory('All'); setIndexFilter('All'); setSavedOnly(false); setIndexSort('featured'); }
 
- function handleViewEverything(){ setCategory('All'); setIndexFilter('All'); setSearch(''); setSavedOnly(false); setShowAll(true); setSelectedProduct(null); setActiveTab('shop'); window.scrollTo({top:0, behavior:'smooth'}); }
-  function handleHome(){ 
-    setReturnToFullIndex(false); 
-    setShowAll(false); 
-    setSelectedProduct(null); 
-    setCategory('All'); 
-    setIndexFilter('All');
-    setSearch(''); 
-    setSavedOnly(false);
-    setActiveTab('shop'); 
-    window.scrollTo({top:0, behavior:'smooth'}); 
+// One search behaviour on every screen size
+function handleSearchChange(v){
+  setSearch(v);
+  if(v.trim() && (selectedProduct || activeTab==='track')){
+    setSelectedProduct(null); setActiveTab('shop'); setShowAll(true); setCategory('All'); setIndexFilter('All');
+    pushView('index');
   }
+}
+function submitSearch(){
+  if(!search.trim()) return;
+  setSelectedProduct(null); setActiveTab('shop'); setShowAll(true); setCategory('All'); setIndexFilter('All');
+  setSearchOpen(false);
+  pushView('index');
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+function pickSearchResult(p){
+  setSearch(''); setSearchOpen(false);
+  openProduct(p);
+}
 
  async function submitAuth(e){
-  e.preventDefault(); 
+  e.preventDefault();
   setAuthError('');
   if(authMode==='register' && !authForm.acceptTerms){
     setAuthError('You must accept the Terms & Conditions to create an account.');
@@ -1015,8 +1468,8 @@ function closeProduct(){
     localStorage.setItem('uc_token',data.token);
     localStorage.setItem('uc_user',JSON.stringify(data.user));
     setUser(data.user);
-    setAccountOpen(false); 
-    setNotice(`Welcome${data.user.name?','+data.user.name.split(' ')[0]:''}!`); 
+    setAccountOpen(false);
+    setNotice(`Welcome${data.user.name?', '+data.user.name.split(' ')[0]:''}!`);
     setAuthForm({name:'',email:'',password:'', acceptTerms:false});
     setAuthError('');
     if(guestCart.length){
@@ -1026,7 +1479,7 @@ function closeProduct(){
       localStorage.removeItem(guestKey);
     }
   }catch(err){ setAuthError(err.message); }
-  finally{setBusy(false);} 
+  finally{setBusy(false);}
  }
 
  function logout(){
@@ -1043,8 +1496,9 @@ function closeProduct(){
   setCart([]);
   setAdminOpen(false);
   setAccountOpen(false);
+  setSavedOnly(false);
   setActiveTab('shop');
-  setNotice('You have signed out. Your bag is saved for next login.');
+  setNotice('You have signed out. Your bag and saved items are kept for next login.');
  }
 
 async function loadTracking(){
@@ -1059,19 +1513,22 @@ async function loadTracking(){
   }
 }
 
- // Hold to confirm replaces the two confirm() popups - called from the HOLD button
+ // Hold to confirm - the server needs the current password, so it is asked for first
  async function deleteAccount(){
+  if(!deletePw){ setNotice('Type your password first, then hold the button.'); return; }
   setBusy(true);
   try{
-    await api('/auth/me',{method:'DELETE'});
+    await api('/auth/me',{method:'DELETE', body:JSON.stringify({password: deletePw})});
     const key = getCartKey(user);
     localStorage.removeItem('uc_token');
     localStorage.removeItem('uc_user');
     localStorage.removeItem(key);
+    localStorage.removeItem(wishKey(user));
     localStorage.removeItem('uc_cart');
     setUser(null);
     setOrders([]);
     setCart([]);
+    setDeletePw('');
     setAccountOpen(false);
     setNotice('Your account has been deleted.');
   }catch(e){ setAuthError(e.message); setNotice(e.message); }
@@ -1089,6 +1546,11 @@ async function loadTracking(){
    }
    setCartOpen(false);
    setCheckoutOpen(true);
+   // Smart defaults: bring back the last delivery address
+   try{
+     const saved = JSON.parse(localStorage.getItem(`uc_addr_${user.id}`) || 'null');
+     if(saved) setForm(f=>({...f, ...Object.fromEntries(Object.entries(saved).filter(([k,v])=>v && !f[k]))}));
+   }catch{}
    // Reset phone verification when opening checkout
    setPhoneVerified(false);
    setPhoneOtpSent(false);
@@ -1184,6 +1646,11 @@ async function placeOrder(e) {
     // BACKUP cart before leaving for PayFast - so we can restore on cancel
     localStorage.setItem('uc_cart_backup', JSON.stringify(cart));
     localStorage.setItem(getCartKey(user), JSON.stringify(cart));
+    // Smart defaults: remember the delivery address for next time (no phone / no OTP data)
+    try{
+      const { address_type, complex_name, unit_number, floor_number, apt_suite, suburb, city, province, postal_code, delivery_address, access_instructions } = form;
+      localStorage.setItem(`uc_addr_${user.id}`, JSON.stringify({ address_type, complex_name, unit_number, floor_number, apt_suite, suburb, city, province, postal_code, delivery_address, access_instructions }));
+    }catch{}
 
     // 1) build the form FIRST
     const formEl = document.createElement('form');
@@ -1211,13 +1678,13 @@ async function placeOrder(e) {
     setBusy(false);
   }
 }
- 
+
  async function createProduct(e){
     e.preventDefault();
     try{
-      const payload={...prodForm, 
-        images: prodForm.images.filter(Boolean).slice(0,4), 
-        price:Number(prodForm.price), 
+      const payload={...prodForm,
+        images: prodForm.images.filter(Boolean).slice(0,4),
+        price:Number(prodForm.price),
         colors: prodForm.has_colors ? prodForm.colors : '',
         sizes: prodForm.has_sizes ? prodForm.sizes : '',
         sale_price: prodForm.sale_price?Number(prodForm.sale_price):null,
@@ -1225,7 +1692,7 @@ async function placeOrder(e) {
         is_active: Boolean(prodForm.is_active)};
 
       const p = await api('/admin/products',{method:'POST', body:JSON.stringify(payload)});
-      setProducts(old=>[p,...old]); setNotice('Product created'); 
+      setProducts(old=>[p,...old]); setNotice('Product created');
       setProdForm({name:'',category:'Tech',price:'',sale_price:'',is_bestseller:0,on_sale:false,stock:'',description:'',image_url:'',images:['','','',''],is_active:true,unit:'none',unit_value:'',colors:'',sizes:'',has_colors:false,has_sizes:false});
     }catch(err){setNotice(err.message)}
   }
@@ -1244,21 +1711,21 @@ async function placeOrder(e) {
     setEditingId(p.id);
     const extra = getProductImages(p).slice(1); // skip main image, keep extras
     setProdForm({
-      name:p.name, 
-      category:p.category||'Tech', 
+      name:p.name,
+      category:p.category||'Tech',
       unit: p.unit || 'none',
       unit_value: p.unit_value || '',
-      price:String(p.price), 
+      price:String(p.price),
       is_bestseller: p.is_bestseller || 0,
-      sale_price: p.sale_price?String(p.sale_price):'', 
+      sale_price: p.sale_price?String(p.sale_price):'',
       colors: p.colors || '',
       has_colors: !!(p.colors),
       sizes: p.sizes || '',
       has_sizes: !!(p.sizes),
-      on_sale: !!p.on_sale, 
-      stock:String(p.stock), 
-      description:p.description, 
-      image_url:p.image_url, 
+      on_sale: !!p.on_sale,
+      stock:String(p.stock),
+      description:p.description,
+      image_url:p.image_url,
       images: [...extra, '','','',''].slice(0,4), // fill up to 4 slots
       is_active: p.is_active ?? true
     });
@@ -1312,8 +1779,7 @@ async function placeOrder(e) {
      setTimeout(() => setAdminLoading(false), 400);
    }
  }
- 
- // === FIX B: updateStatus with safe mapping + amber catch ===
+
  async function updateStatus(id,status){
    if(status==='cancelled'){ setCancelModal(id); return; }
    const safeStatus = toSafeStatus(status);
@@ -1383,7 +1849,7 @@ async function placeOrder(e) {
    if(wa && confirm('Open WhatsApp?')) window.open(wa, '_blank');
    else window.location.href = `mailto:${u.email}?subject=Urban Cart - Your Order&body=${encodeURIComponent(msg)}`;
  }
- // === FIX D: saveTrackingUpdate never writes human label to status column ===
+ // saveTrackingUpdate never writes a human label to the status column
  async function saveTrackingUpdate(){
    if(!editingOrder) return;
    setBusy(true);
@@ -1412,7 +1878,6 @@ async function placeOrder(e) {
        showAdmin();
        return;
      }catch(_e){
-       // fallback to PUT /admin/orders/:id which server now treats as tracking-only
        await api(`/admin/orders/${editingOrder.id}`,{method:'PUT', body:JSON.stringify(bodyForStatus)});
        setNotice(`Tracking updated for Order #${editingOrder.id}`);
        setEditingOrder(null);
@@ -1431,11 +1896,11 @@ async function placeOrder(e) {
   return parts.length ? `<br/><span style="font-size:10px;color:#92400E;font-weight:700;">${parts.join(' | ')}</span>` : '';
 };
 const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)}</td><td style="text-align:center">${it.quantity}</td><td style="text-align:right">${fmt(it.price)}</td><td style="text-align:right">${fmt(Number(it.price)*Number(it.quantity))}</td></tr>`).join('');
-   
+
    const html = `
    <html><head>
    <link rel="icon" type="image/png" href="/favicon.png" />
-    <link rel="icon" type="image/png" href="https://i.im.ge/QQwblAT/urban-cart-logo-cutout.png" />
+    <link rel="icon" type="image/png" href="${LOGO}" />
     <title>${type.toUpperCase()} #${o.id}</title>
       <style>body{font-family:monospace;padding:32px;color:#121212}h1{font-family:Anton,sans-serif;font-size:32px;margin:0} table{width:100%;border-collapse:collapse;margin-top:16px} td,th{border:1px solid #121212;padding:8px;font-size:12px} .head{display:flex;justify-content:space-between;border-bottom:3px solid #121212;padding-bottom:12px}</style>
       </head><body>
@@ -1463,9 +1928,42 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
  },[adminUsers, userSearch]);
 
  const overlayCalm = cartOpens.current > 3 ? ' calm' : '';
+ const shownReviews = reviews.slice(0, Math.min(reviewsShown, REVIEWS_MAX));
+ const canMoreReviews = reviews.length > shownReviews.length && shownReviews.length < REVIEWS_MAX;
+ const pImages = selectedProduct ? getProductImages(selectedProduct) : [];
 
+ // One card, used on Home and in the Full Index
+ const renderCard = (p,i,allMode)=>(
+  <article key={p.id} data-pid={p.id} className={(!allMode && p.is_bestseller)?'card big':'card'} onClick={(e)=>openProduct(p,e)} onPointerEnter={()=>prefetchReviews(p)} onTouchStart={()=>prefetchReviews(p)} style={{opacity: isOutOfStock(p)?0.55:1, '--i': Math.min(i,12)}}>
+    <div className="card-img"><img src={p.image_url} alt={p.name} loading="lazy"/>
+      <span className="tag" style={{background: isOutOfStock(p)?'#ff3b30': p.on_sale?'#F59E0B':undefined, color: isOutOfStock(p)||p.on_sale?'#fff':undefined}}>{isOutOfStock(p)?'OUT OF STOCK': p.is_bestseller?'BESTSELLER': p.on_sale?'SALE':p.category}</span>
+      <HeartButton className="card-heart" active={wishlist.includes(p.id)} onToggle={()=>toggleWish(p)} />
+      <button className={`add${justAdded===p.id?' done':''}`} aria-label={`Add ${p.name} to bag`} onClick={e=>{e.stopPropagation();
+        const needsSize = p.unit === 'size';
+        const needsColor = !!p.colors;
+        if(needsSize || needsColor){
+          openProduct(p);
+          setNotice(`Please select ${needsSize ? 'a size' : ''}${needsSize && needsColor ? ' and ' : ''}${needsColor ? 'a colour' : ''} for ${p.name}`);
+        } else {
+          add(p);
+        }
+      }} disabled={isOutOfStock(p)}><IconSwap a={<Plus size={16}/>} b={<Check size={16}/>} swapped={justAdded===p.id}/></button>
+    </div>
+    <div className="card-info"><div><h3><a href={`/?p=${p.id}`} onClick={e=>e.preventDefault()}>{p.name}</a></h3><small>{p.category}</small></div>
+      <div style={{textAlign:'right', lineHeight:1.2}}>{p.on_sale?<>
+        <small style={{fontSize:9, fontWeight:700, opacity:.6}}>WAS <span style={{textDecoration:'line-through'}}>{fmt(p.price)}</span></small><br/>
+        <small style={{fontSize:9, fontWeight:700, color:'#92400E'}}>NOW</small> <b style={{color:'#92400E'}}>{fmt(effectivePrice(p))}</b></>:<>
+        <small style={{fontSize:9, fontWeight:700, opacity:.6}}>PRICE</small><br/><b>{fmt(p.price)}</b></>}</div></div>
+  </article>
+ );
 
- return <div className={`app${staged?' staged':''}`}>
+ const filterBar = (
+  <FilterBar options={categoryOptions} value={category} onChange={pickCategory}
+    savedOnly={savedOnly} onToggleSaved={()=>setSavedOnly(s=>!s)} savedCount={savedCount}
+    sort={indexSort} onSort={setIndexSort} count={showAll ? visibleAll.length : visible.length} onReset={resetFilters}/>
+ );
+
+ return <div className={`app${staged?' staged':''}${selectedProduct?' on-product':''}`}>
   <TopLoader active={adminLoading} />
   <TopLoader active={loading || busy || redirecting} />
   <RedirectOverlay active={redirecting} />
@@ -1474,42 +1972,42 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
     <span>● FREE DELIVERY OVER R1,000 &nbsp;●&nbsp; SECURE PAYFAST &nbsp;●&nbsp; EVERYDAY ELEVATED &nbsp;●&nbsp; CURATED IN SA</span>
   </div>
   </div>
-  <header className="header">
+  <header className={`header${searchOpen?' search-open':''}`}>
     <div className="header-left">
-      <button className="icon-btn mobile-only" onClick={()=>setMenuOpen(!menuOpen)}><Menu size={20}/></button>
-       <a className="brand" href="#" onClick={()=>{setCategory('All');setSearch('');closeProduct();setShowAll(false); setActiveTab('shop');}} style={{display:'flex', alignItems:'center', gap:6, fontSize:'clamp(16px, 4vw, 24px)', whiteSpace:'nowrap', lineHeight:1}}>
-        <img src="https://i.im.ge/QQwblAT/urban-cart-logo-cutout.png" alt="Urban Cart" style={{height:'clamp(26px, 6vw, 38px)', width:'auto', objectFit:'contain', flexShrink:0}} />
-        <span style={{display:'flex', alignItems:'baseline', gap:2}}>URBAN CART <i style={{fontSize:'0.6em'}}>®</i></span>
+      <button className="icon-btn mobile-only" onClick={()=>setMenuOpen(true)} aria-label="Open menu" aria-expanded={menuOpen}><Menu size={20}/></button>
+      <a className="brand" href="/" onClick={e=>{e.preventDefault(); handleHome();}} aria-label="Urban Cart home">
+        <img src={LOGO} alt="" className="brand-logo" />
+        <span className="brand-name">URBAN CART <i>®</i></span>
       </a>
-      <nav className={menuOpen?'nav open':'nav'}>
+      <nav className={menuOpen?'nav open':'nav'} aria-label="Main menu">
+        <div className="nav-brand"><img src={LOGO} alt="Urban Cart logo"/><span>URBAN CART</span></div>
         <button className="nav-close" onClick={()=>setMenuOpen(false)} aria-label="Close menu"><X size={24}/></button>
-        <a onClick={()=>{handleHome(); setMenuOpen(false);}}>HOME</a>
-        <a onClick={()=>{handleViewEverything(); setMenuOpen(false);}}>INDEX</a>
-        {hasOrders && <a onClick={()=>{setActiveTab('track'); loadTracking(); setMenuOpen(false);}}>TRACK ORDER</a>}
-        <a href="#story" onClick={()=>setMenuOpen(false)}>MANIFESTO</a>
+        <a href="/" onClick={e=>{e.preventDefault(); handleHome();}}><HomeIcon size={20} className="nav-ico"/> HOME</a>
+        <a href="/?view=index" onClick={e=>{e.preventDefault(); handleViewEverything();}}><LayoutGrid size={20} className="nav-ico"/> INDEX</a>
+        <a href="/?view=index" onClick={e=>{e.preventDefault(); openSaved();}}><Heart size={20} className="nav-ico"/> SAVED <b className="nav-count">{savedCount}</b></a>
+        {hasOrders && <a href="/?view=track" onClick={e=>{e.preventDefault(); openTrack();}}><Truck size={20} className="nav-ico"/> TRACK ORDER</a>}
+        <a href="#story" onClick={()=>setMenuOpen(false)}><FileText size={20} className="nav-ico"/> MANIFESTO</a>
+        <a href="#" onClick={e=>{e.preventDefault(); setMenuOpen(false); openCart();}}><ShoppingBag size={20} className="nav-ico"/> BAG <b className="nav-count">{count}</b></a>
       </nav>
     </div>
     <div className="header-right">
-      <label className="search-pill desktop-search"><Search size={14}/><input value={search} onChange={e=>{setSearch(e.target.value); if(selectedProduct){closeProduct()}}} placeholder="SEARCH"/><kbd>⌘K</kbd></label>
-      <button className="circle-btn mobile-search-btn" onClick={()=>setSearchOpen(!searchOpen)} aria-label="Search"><IconSwap a={<Search size={16}/>} b={<X size={16}/>} swapped={searchOpen}/></button>
-      <button className="circle-btn" onClick={()=>setAccountOpen(true)}><UserRound size={16}/></button>
-      <button className="bag-pill" onClick={openCart}><ShoppingBag size={14}/> BAG <b>{count}</b></button>
+      <SearchBox value={search} onChange={handleSearchChange} onSubmit={submitSearch} products={products}
+        onPick={pickSearchResult} mobileOpen={searchOpen} onMobileClose={()=>setSearchOpen(false)} />
+      <button className="circle-btn mobile-search-btn" onClick={()=>setSearchOpen(true)} aria-label="Search" title="Search"><Search size={16}/></button>
+      <button className="circle-btn" onClick={()=>setAccountOpen(true)} aria-label="Account" title="Account"><UserRound size={16}/></button>
+      <button className="bag-pill" onClick={openCart} aria-label={`Open bag, ${count} items`}><ShoppingBag size={14}/> <span className="bag-word">BAG</span> <b key={count} className="bump">{count}</b></button>
     </div>
   </header>
-  {/* === FIX C: Mobile search synced === */}
-  {searchOpen && <div className="mobile-search-overlay show">
-    <input autoFocus value={search} onChange={e=>{setSearch(e.target.value); setCategory('All'); if(selectedProduct) closeProduct(); setActiveTab('shop');}} placeholder="Search products..."/>
-    <button onClick={()=>setSearchOpen(false)}><X size={16}/></button>
-  </div>}
   <main>
     {activeTab==='track' ? (
       <section className="shop">
-        <div className="shop-head"><h2>MY ORDERS & TRACKING</h2><button className="btn-ghost" onClick={()=>setActiveTab('shop')}>BACK TO SHOP</button></div>
-        {!trackingOrders.length && <div className="empty">No orders yet - <button onClick={()=>setActiveTab('shop')}>Start shopping</button></div>}
+        <BackBar onBack={()=>goBack(handleHome)} crumbs={[{label:'HOME', onClick:handleHome},{label:'MY ORDERS'}]}/>
+        <div className="shop-head"><h2>MY ORDERS & TRACKING</h2><button className="btn-ghost" onClick={handleHome}>BACK TO SHOP</button></div>
+        {!trackingOrders.length && <div className="empty">No orders yet - <button onClick={handleHome}>Start shopping</button></div>}
         {[...trackingOrders].sort((a,b)=> new Date(b.created_at) - new Date(a.created_at)).map(o=>(
-          <div key={o.id} style={{border:'2px solid #121212', marginBottom:16, background:'#FFFCF8'}}>
-            <div style={{padding:14, borderBottom:'2px solid #121212', display:'flex', justifyContent:'space-between', flexWrap:'wrap', gap:8}}>
-              <b>Order #{o.id} - {fmt(o.total)} - <span style={{background: o.status==='cancelled' ? '#ff3b30' : o.payment_status==='failed' ? '#F59E0B' : '#121212', color:'#fff', padding:'2px 6px'}}>{o.cancel_reason ? `Cancelled: ${o.cancel_reason}` : (o.payment_status ? `${o.payment_status.toUpperCase()} / ` : '') + (o.delivery_status || o.status)}</span></b>
+          <div key={o.id} className="order-card">
+            <div className="order-card-head">
+              <b>Order #{o.id} - {fmt(o.total)} - <span style={{background: o.status==='cancelled' ? '#ff3b30' : o.payment_status==='failed' ? '#F59E0B' : '#121212', color:'#fff', padding:'2px 8px', borderRadius:999}}>{o.cancel_reason ? `Cancelled: ${o.cancel_reason}` : (o.payment_status ? `${o.payment_status.toUpperCase()} / ` : '') + (o.delivery_status || o.status)}</span></b>
               <span style={{fontSize:11}}>{new Date(o.created_at).toLocaleDateString()} • {o.province} {o.postal_code}</span>
             </div>
             <div style={{padding:14}}>
@@ -1522,15 +2020,15 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                     <div style={{width:12, height:12, background:'#121212', position:'absolute', left:-21, top:3, borderRadius:'50%'}}></div>
                     <b style={{fontSize:13}}>{h.status}</b> <span style={{fontSize:10, opacity:.6, marginLeft:6}}>{new Date(h.time).toLocaleString()}</span>
                     <p style={{fontSize:11, margin:'4px 0'}}>{h.location} {h.eta ? ` - ETA: ${h.eta}`:''}</p>
-                    {h.note && <p style={{fontSize:11, fontStyle:'italic', background:'#fff', border:'1px dashed #121212', padding:6, margin:'4px 0 0'}}>"{h.note}"</p>}
+                    {h.note && <p style={{fontSize:11, fontStyle:'italic', background:'#fff', border:'1px dashed #121212', borderRadius:10, padding:6, margin:'4px 0 0'}}>"{h.note}"</p>}
                   </div>
                 ))}
               </div>
               <div style={{marginTop:14}}>
                 {o.items?.map((it, idx)=><div key={idx} style={{fontSize:11, borderTop:'1px solid #ddd', padding:'8px 0', display:'flex', gap:8, alignItems:'center'}}>
-                <img src={it.image_url || it.image} style={{width:48,height:48,objectFit:'cover', border:'1px solid #121212'}}/><span>{it.name} {it.selected_size ? `(Size: ${it.selected_size})` : ''} {it.selected_color ? `(Colour: ${it.selected_color})` : ''} x {it.quantity} - {fmt(it.price)}</span></div>)}
+                <img src={it.image_url || it.image} alt="" style={{width:48,height:48,objectFit:'cover', border:'1px solid #121212', borderRadius:10}}/><span>{it.name} {it.selected_size ? `(Size: ${it.selected_size})` : ''} {it.selected_color ? `(Colour: ${it.selected_color})` : ''} x {it.quantity} - {fmt(it.price)}</span></div>)}
               </div>
-              <div style={{marginTop:12, display:'flex', gap:8}}>
+              <div style={{marginTop:12, display:'flex', gap:8, flexWrap:'wrap'}}>
                 <button className="btn-ghost" style={{height:36, fontSize:11}} onClick={()=>printInvoice(o,'invoice')}><Printer size={12}/> INVOICE</button>
                 <button className="btn-ghost" style={{height:36, fontSize:11}} onClick={()=>printInvoice(o,'delivery')}><FileText size={12}/> DELIVERY NOTE</button>
               </div>
@@ -1540,23 +2038,16 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       </section>
         ) : selectedProduct ? (
           <>
+          <BackBar onBack={()=>goBack(handleViewEverything)} crumbs={[{label:'HOME', onClick:handleHome},{label:'INDEX', onClick:handleViewEverything},{label:selectedProduct.name}]}/>
           <div className="product-view">
-            <div className="product-view-left" style={{display:'flex', flexDirection:'column', gap:12, position:'relative'}}>
-              {selectedProduct.is_bestseller && <span style={{position:'absolute', top:12, left:12, background:'#121212', color:'#fff', padding:'6px 12px', fontSize:11, fontWeight:800, letterSpacing:1, zIndex:2}}>BESTSELLER</span>}
-              {getProductImages(selectedProduct).map((img, i) => (
-                <img 
-                  key={i} 
-                  src={img} 
-                  alt={`${selectedProduct.name} - ${i+1}`} 
-                  onClick={()=>setLightboxImg(img)}
-                  style={{width:'100%', display:'block', border:'2px solid #121212', background:'#fff', cursor:'zoom-in', ...(i===0 ? {viewTransitionName:'product-hero'} : {})}} 
-                />
-              ))}
-            <div className="img-meta" style={{position:'static'}}><span>{selectedProduct.category} {selectedProduct.on_sale && <b style={{background:'#F59E0B', color:'#000', padding:'2px 6px', marginLeft:8}}>SALE</b>}</span><span>{isOutOfStock(selectedProduct) ? 'OUT OF STOCK' : `${selectedProduct.stock} IN STOCK`}</span></div>
-          </div>
+            <div className="product-view-left">
+              <Gallery images={pImages} name={selectedProduct.name} onZoom={setLightboxIdx}
+                badge={selectedProduct.is_bestseller ? <span className="gal-badge">BESTSELLER</span> : null}/>
+              <div className="gallery-meta"><span>{selectedProduct.category} {selectedProduct.on_sale && <b className="sale-chip">SALE</b>}</span><span>{isOutOfStock(selectedProduct) ? 'OUT OF STOCK' : `${selectedProduct.stock} IN STOCK`}</span></div>
+            </div>
         <div className="product-view-right">
           <div className="pv-top">
-            <button className="close-view" onClick={closeProduct}><X size={14}/> CLOSE</button>
+            <span className="pv-cat">{selectedProduct.category}</span>
             <HeartButton size={20} className="pv-heart" active={wishlist.includes(selectedProduct.id)} onToggle={()=>toggleWish(selectedProduct)} />
           </div>
           <h1>{selectedProduct.name}</h1>
@@ -1569,26 +2060,25 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               <span style={{fontSize:11, fontWeight:700, letterSpacing:1}}>PRICE</span>
               <strong style={{fontSize:22}}>{fmt(effectivePrice(selectedProduct))}</strong>
             </>}
-            <span style={{fontSize:11}}>ZAR • VAT INCL. {selectedProduct.on_sale && <span style={{background:'#F59E0B', color:'#fff', padding:'2px 6px', marginLeft:6}}>SAVE {fmt(Number(selectedProduct.price) - Number(effectivePrice(selectedProduct)))}</span>}</span>
+            <span style={{fontSize:11}}>ZAR • VAT INCL. {selectedProduct.on_sale && <span style={{background:'#F59E0B', color:'#fff', padding:'2px 8px', marginLeft:6, borderRadius:999}}>SAVE {fmt(Number(selectedProduct.price) - Number(effectivePrice(selectedProduct)))}</span>}</span>
           </div>
             {selectedProduct.unit === 'size' && (
               <div style={{margin:'16px 0'}}>
                 <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
                   <label style={{fontSize:11,fontWeight:700,letterSpacing:1}}>SELECT SIZE *</label>
-                  {selectedSize && <span style={{fontSize:11,fontWeight:700,background:'#121212',color:'#fff',padding:'2px 8px'}}>SELECTED: {selectedSize}</span>}
+                  {selectedSize && <span style={{fontSize:11,fontWeight:700,background:'#121212',color:'#fff',padding:'2px 10px',borderRadius:999}}>SELECTED: {selectedSize}</span>}
                 </div>
                 <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
                   {(selectedProduct.unit_value || 'S,M,L,XL,XXL').split(',').map(s=>{
                     const size = s.trim();
                     return (
                       <button key={size} type="button" onClick={()=>{ setSelectedSize(size); setVariantError(''); }}
-                        style={{minWidth:48,height:44,padding:'0 14px',border:selectedSize===size?'3px solid #121212':'2px solid #121212',background:selectedSize===size?'#121212':'#FFFCF8',color:selectedSize===size?'#fff':'#121212',fontSize:12,fontWeight:700,cursor:'pointer'}}>
+                        style={{minWidth:48,height:44,padding:'0 14px',borderRadius:12,border:selectedSize===size?'3px solid #121212':'2px solid #121212',background:selectedSize===size?'#121212':'#FFFCF8',color:selectedSize===size?'#fff':'#121212',fontSize:12,fontWeight:700,cursor:'pointer'}}>
                         {size}
                       </button>
                     )
                   })}
                 </div>
-                {/* ONLY show when add() actually failed - not just because nothing is picked yet */}
                 {variantError && <p style={{fontSize:11,color:'#92400E',marginTop:6,fontWeight:700}}>{variantError}</p>}
               </div>
             )}
@@ -1597,14 +2087,14 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             <div style={{margin:'16px 0'}}>
               <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
                 <label style={{fontSize:11,fontWeight:700,letterSpacing:1}}>SELECT COLOUR *</label>
-                {selectedColor && <span style={{fontSize:11,fontWeight:700,background:'#121212',color:'#fff',padding:'2px 8px'}}>SELECTED: {selectedColor}</span>}
+                {selectedColor && <span style={{fontSize:11,fontWeight:700,background:'#121212',color:'#fff',padding:'2px 10px',borderRadius:999}}>SELECTED: {selectedColor}</span>}
               </div>
               <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
                 {selectedProduct.colors.split(',').map(c=>{
                   const col = c.trim();
                   return (
                     <button key={col} type="button" onClick={()=>{ setSelectedColor(col); setVariantError(''); }}
-                      style={{display:'flex',alignItems:'center',gap:6,height:44,padding:'0 14px',border:selectedColor===col?'3px solid #121212':'2px solid #121212',background:selectedColor===col?'#121212':'#FFFCF8',color:selectedColor===col?'#fff':'#121212',fontSize:12,fontWeight:700,cursor:'pointer'}}>
+                      style={{display:'flex',alignItems:'center',gap:6,height:44,padding:'0 14px',borderRadius:12,border:selectedColor===col?'3px solid #121212':'2px solid #121212',background:selectedColor===col?'#121212':'#FFFCF8',color:selectedColor===col?'#fff':'#121212',fontSize:12,fontWeight:700,cursor:'pointer'}}>
                       <span style={{width:18,height:18,borderRadius:'50%',background:col.toLowerCase(),border:'1px solid #999',display:'inline-block'}} />
                       {col}
                     </button>
@@ -1646,23 +2136,24 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   {products.filter(p => p.id !== selectedProduct.id && p.category?.toLowerCase() === 'accessories').slice(0, 3).map(p => {
                     const img = getProductImages(p)[0] || p.image_url;
                     return (
-                      <div key={p.id} style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}} onPointerEnter={()=>prefetchReviews(p)} onClick={()=>{ openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }}>
-                        <img src={img} alt={p.name} style={{width:36, height:36, objectFit:'cover', border:'1px solid #121212', flexShrink:0}} />
+                      <div key={p.id} style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}} onPointerEnter={()=>prefetchReviews(p)} onClick={()=>openProduct(p)}>
+                        <img src={img} alt={p.name} style={{width:36, height:36, objectFit:'cover', border:'1px solid #121212', borderRadius:8, flexShrink:0}} />
                         <div style={{flex:1, minWidth:0}}>
                           <div style={{fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.name}</div>
                           <div style={{fontSize:11, opacity:0.7}}>{fmt(effectivePrice(p))}</div>
                         </div>
-                        <button onClick={(e)=>{ e.stopPropagation(); add(p); }} style={{fontSize:10, fontWeight:800, background:'#121212', color:'#fff', border:'none', padding:'6px 8px', cursor:'pointer', flexShrink:0}}>+ ADD</button>
+                        <button onClick={(e)=>{ e.stopPropagation(); add(p); }} style={{fontSize:10, fontWeight:800, background:'#121212', color:'#fff', border:'none', borderRadius:999, padding:'7px 12px', cursor:'pointer', flexShrink:0}}>+ ADD</button>
                       </div>
                     );
                   })}
                 </div>
               </div>
             )}
-                      {/* ===== REVIEWS ===== */}
-          <div style={{marginTop:24, borderTop:'2px solid #121212', paddingTop:16}}>
+
+          {/* ===== REVIEWS (capped: 3 at first, "show more" up to 12) ===== */}
+          <div className="reviews">
             <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:6}}>
-              <h3 style={{fontFamily:'Anton, sans-serif', fontSize:'clamp(16px, 4vw, 18px)', margin:0, letterSpacing:1}}>
+              <h3 style={{fontFamily:'Anton, sans-serif', fontSize:'clamp(16px, 4vw, 18px)', margin:0, letterSpacing:1, fontWeight:400}}>
                 REVIEWS ({reviews.length})
               </h3>
               {reviews.length > 0 && (
@@ -1674,7 +2165,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
             {/* LEAVE A REVIEW */}
             {user ? (
-              <form onSubmit={async(e)=>{
+              <form className="review-form" onSubmit={async(e)=>{
                 e.preventDefault();
                 if(!reviewComment.trim()){ setReviewMsg('Please write a comment'); return; }
                 try{
@@ -1687,22 +2178,22 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   setReviewComment(''); setReviewRating(5);
                   setReviewMsg('✅ Thanks! Your review is live.');
                 }catch(err){ setReviewMsg('❌ '+err.message); }
-              }} style={{background:'#FFFCF8', border:'2px solid #121212', padding:12, marginTop:12, display:'flex', flexDirection:'column', gap:10}}>
+              }}>
                 <b style={{fontSize:12}}>LEAVE A REVIEW</b>
                 <div style={{display:'flex', gap:4, flexWrap:'wrap', alignItems:'center'}}>
                   {[1,2,3,4,5].map(n=>(
-                    <button key={n} type="button" onClick={()=>setReviewRating(n)} style={{fontSize:24, background:'none', border:'none', cursor:'pointer', padding:0, lineHeight:1}}>
+                    <button key={n} type="button" aria-label={`${n} star${n>1?'s':''}`} onClick={()=>setReviewRating(n)} style={{fontSize:24, background:'none', border:'none', cursor:'pointer', padding:0, lineHeight:1}}>
                       {n <= reviewRating ? '⭐' : '☆'}
                     </button>
                   ))}
                   <span style={{fontSize:12, fontWeight:700, marginLeft:6, alignSelf:'center'}}>{reviewRating} / 5</span>
                 </div>
-                <textarea required value={reviewComment} onChange={e=>setReviewComment(e.target.value)} placeholder="What did you think of this product? Fit, quality, delivery..." style={{minHeight:70, border:'2px solid #121212', padding:10, fontFamily:'inherit', fontSize:13}} />
+                <textarea required value={reviewComment} onChange={e=>setReviewComment(e.target.value)} maxLength={1000} placeholder="What did you think of this product? Fit, quality, delivery..." />
                 <button className="btn-black" type="submit" style={{height:40, fontSize:12}}>POST REVIEW</button>
                 {reviewMsg && <div style={{fontSize:11, fontWeight:700}}>{reviewMsg}</div>}
               </form>
             ) : (
-              <div style={{background:'#FEF3C7', border:'1px solid #121212', padding:10, fontSize:12, marginTop:12, textAlign:'center'}}>
+              <div className="review-signin">
                 Please <button onClick={()=>setAccountOpen(true)} style={{background:'none', border:'none', textDecoration:'underline', fontWeight:800, cursor:'pointer'}}>sign in</button> to leave a review.
               </div>
             )}
@@ -1710,8 +2201,8 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             {/* REVIEW LIST */}
             <div style={{marginTop:14, display:'flex', flexDirection:'column', gap:10}}>
               {!reviews.length && <p style={{fontSize:12, opacity:.6}}>No reviews yet — be the first to review this product.</p>}
-              {reviews.map(r=>(
-                <div key={r.id} style={{border:'1px solid #E5DDD0', background:'#fff', padding:12, overflowWrap:'break-word'}}>
+              {shownReviews.map(r=>(
+                <div key={r.id} className="review-item">
                   <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:6}}>
                     <b style={{fontSize:12}}>{r.customer_name}</b>
                     <span style={{fontSize:11}}>{'⭐'.repeat(r.rating)}{'☆'.repeat(5-r.rating)}</span>
@@ -1720,6 +2211,14 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   <small style={{fontSize:10, opacity:.6}}>{new Date(r.created_at).toLocaleDateString('en-ZA', {day:'numeric', month:'short', year:'numeric'})}</small>
                 </div>
               ))}
+              {canMoreReviews && (
+                <button type="button" className="btn-ghost full" onClick={()=>setReviewsShown(n=>Math.min(n+REVIEWS_STEP, REVIEWS_MAX))}>
+                  SHOW MORE REVIEWS ({Math.min(reviews.length, REVIEWS_MAX) - shownReviews.length} more) <ChevronDown size={14}/>
+                </button>
+              )}
+              {reviews.length > REVIEWS_MAX && shownReviews.length >= REVIEWS_MAX && (
+                <p style={{fontSize:11, opacity:.6, textAlign:'center', margin:0}}>Showing the {REVIEWS_MAX} most recent of {reviews.length} reviews.</p>
+              )}
             </div>
           </div>
 
@@ -1730,48 +2229,13 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           </div>
         </div>
       </div>
-      {/* === IMAGE LIGHTBOX === */}
-      {lightboxImg && (
-        <div 
-          onClick={()=>setLightboxImg(null)}
-          style={{position:'fixed', inset:0, background:'rgba(0,0,0,0.92)', zIndex:9999, display:'flex', alignItems:'center', justifyContent:'center', padding:16, cursor:'zoom-out'}}
-        >
-          <button 
-            onClick={()=>setLightboxImg(null)}
-            style={{position:'absolute', top:16, right:16, background:'#fff', color:'#121212', border:'none', padding:'10px 14px', fontWeight:800, fontSize:12, cursor:'pointer', display:'flex', alignItems:'center', gap:6}}
-          >
-            <X size={14}/> CLOSE
-          </button>
-
-          <img 
-            src={lightboxImg} 
-            alt={selectedProduct.name}
-            onClick={(e)=>e.stopPropagation()}
-            style={{maxWidth:'94vw', maxHeight:'86vh', objectFit:'contain', border:'3px solid #fff', background:'#fff'}}
-          />
-
-          {/* Thumbnails to switch image */}
-          {getProductImages(selectedProduct).length > 1 && (
-            <div style={{position:'absolute', bottom:16, left:'50%', transform:'translateX(-50%)', display:'flex', gap:8, flexWrap:'wrap', justifyContent:'center'}}>
-              {getProductImages(selectedProduct).map((img,i)=>(
-                <img 
-                  key={i}
-                  src={img}
-                  onClick={(e)=>{e.stopPropagation(); setLightboxImg(img);}}
-                  style={{width:56, height:56, objectFit:'cover', border: lightboxImg===img ? '3px solid #F59E0B' : '2px solid #fff', cursor:'pointer', background:'#fff'}}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      )}
       {/* YOU MIGHT LIKE */}
-  <div style={{padding:'16px 12px', background:'#FFFCF8', borderTop:'2px solid #121212'}}>
+  <div className="more-like">
   <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', flexWrap:'wrap', gap:6, marginBottom:12}}>
-    <h3 style={{fontFamily:'Anton, sans-serif', fontSize:'clamp(16px, 4vw, 22px)', margin:0, letterSpacing:1}}>YOU MIGHT LIKE</h3>
-    <span style={{fontSize:10, letterSpacing:1, opacity:0.6}}>MORE {selectedProduct.category?.toUpperCase()}</span>
+    <h3 style={{fontFamily:'Anton, sans-serif', fontSize:'clamp(16px, 4vw, 22px)', margin:0, letterSpacing:1, fontWeight:400}}>YOU MIGHT LIKE</h3>
+    <button type="button" className="view-all" onClick={handleViewEverything}>SEE THE FULL INDEX <ArrowUpRight size={13}/></button>
   </div>
-  <div className="you-might-like-grid" style={{display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(140px, 1fr))', gap:10}}>
+  <div className="you-might-like-grid">
             {(() => {
               const sameCat = products.filter(p => p.id !== selectedProduct.id && p.category === selectedProduct.category);
               const others = products.filter(p => p.id !== selectedProduct.id && p.category !== selectedProduct.category);
@@ -1779,7 +2243,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               return picks.map(p => {
                 const imgs = getProductImages(p);
                 return (
-                  <div key={p.id} onPointerEnter={()=>prefetchReviews(p)} onClick={()=>{ openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }} style={{cursor:'pointer', background:'#fff', border:'2px solid #121212'}}>
+                  <div key={p.id} className="mini-product" onPointerEnter={()=>prefetchReviews(p)} onClick={()=>openProduct(p)}>
                     <div style={{aspectRatio:'1/1', overflow:'hidden', background:'#EDE7DF'}}>
                       <img src={imgs[0]} alt={p.name} style={{width:'100%', height:'100%', objectFit:'cover', display:'block'}} />
                     </div>
@@ -1789,7 +2253,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                       <div style={{display:'flex', alignItems:'center', gap:5, flexWrap:'wrap'}}>
                         {p.on_sale && <span style={{fontSize:10, textDecoration:'line-through', opacity:0.5}}>{fmt(p.price)}</span>}
                         <strong style={{fontSize:13}}>{fmt(effectivePrice(p))}</strong>
-                        {p.on_sale && <span style={{fontSize:8, background:'#F59E0B', color:'#000', padding:'2px 4px', fontWeight:800}}>SAVE {fmt(Number(p.price) - Number(effectivePrice(p)))}</span>}
+                        {p.on_sale && <span style={{fontSize:8, background:'#F59E0B', color:'#000', padding:'2px 6px', borderRadius:999, fontWeight:800}}>SAVE {fmt(Number(p.price) - Number(effectivePrice(p)))}</span>}
                       </div>
                     </div>
                   </div>
@@ -1801,55 +2265,40 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         </>
     ) : showAll ? (
       <section className="shop">
+        <BackBar onBack={()=>goBack(handleHome)} crumbs={[{label:'HOME', onClick:handleHome},{label:'INDEX'}]}/>
         <div className="shop-head">
           <h2>FULL INDEX <span>({visibleAll.length})</span></h2>
-          <button className="btn-ghost" onClick={()=>{setShowAll(false); setIndexFilter('All'); setIndexSort('featured'); setSavedOnly(false); window.scrollTo(0,0)}}><X size={14}/> BACK TO HOME</button>
         </div>
 
-          {/* === FILTER BAR === */}
-          <div className="index-filters">
-            <PillGlide options={categoryOptions} value={category} onChange={c=>{ setCategory(c); setIndexFilter(c); }} />
-
-            <button type="button" className={savedOnly?'filter-pill saved-pill active':'filter-pill saved-pill'} onClick={()=>setSavedOnly(s=>!s)} aria-pressed={savedOnly}>
-              ♥ SAVED ({wishlist.length})
-            </button>
-
-            <select
-              className="filter-sort"
-              value={indexSort}
-              onChange={e=>setIndexSort(e.target.value)}
-            >
-              <option value="featured">Featured</option>
-              <option value="price-low">Price: Low to High</option>
-              <option value="price-high">Price: High to Low</option>
-              <option value="name">Name: A to Z</option>
-            </select>
-          </div>
+        {filterBar}
 
         {visibleAll.length===0 && (
-          <div style={{padding:'40px 16px', textAlign:'center', fontWeight:700, opacity:.6}}>
-            {savedOnly ? 'Nothing saved yet — tap the heart on any product.' : `No items in ${category} — try another filter.`}
+          <div className="empty-state">
+            {savedOnly ? 'Nothing saved yet — tap the heart on any product.' : search.trim() ? `No items match “${search.trim()}”.` : `No items in ${category} — try another filter.`}
+            <button type="button" className="btn-ghost" onClick={()=>{ setSearch(''); resetFilters(); }}>CLEAR FILTERS</button>
           </div>
         )}
 
         <div className="grid all-mode">
-          {visibleAll.map((p,i)=>
-            <article key={p.id} className="card" onClick={(e)=>openProduct(p,e)} onPointerEnter={()=>prefetchReviews(p)} onTouchStart={()=>prefetchReviews(p)} style={{opacity: isOutOfStock(p)?0.6:1, '--i': Math.min(i,12)}}>
-              <div className="card-img"><img src={p.image_url} alt={p.name} loading="lazy"/><span className="tag">{isOutOfStock(p)?'OUT OF STOCK': p.is_bestseller?'BESTSELLER': p.on_sale?'SALE':p.category}</span>
-                <HeartButton className="card-heart" active={wishlist.includes(p.id)} onToggle={()=>toggleWish(p)} />
-                <button className={`add${justAdded===p.id?' done':''}`} aria-label="Add to bag" onClick={e=>{e.stopPropagation(); add(p);}} disabled={isOutOfStock(p)}><IconSwap a={<Plus size={16}/>} b={<Check size={16}/>} swapped={justAdded===p.id}/></button></div>
-              <div className="card-info"><div><h3>{p.name}</h3><small>{p.category}</small></div><div style={{textAlign:'right', lineHeight:1.2}}>{p.on_sale?<><small style={{fontSize:9, fontWeight:700, opacity:.6}}>WAS <span style={{textDecoration:'line-through'}}>{fmt(p.price)}</span></small><br/><small style={{fontSize:9, fontWeight:700, color:'#92400E'}}>NOW</small> <b style={{color:'#92400E'}}>{fmt(effectivePrice(p))}</b></>:<><small style={{fontSize:9, fontWeight:700, opacity:.6}}>PRICE</small><br/><b>{fmt(p.price)}</b></>}</div></div>
-            </article>
-          )}
+          {visibleAll.map((p,i)=>renderCard(p,i,true))}
         </div>
       </section>
     ) : (
       <>
         <section className="hero-grid">
+          <div className="hero-aurora" aria-hidden="true"><i/><i/><i/></div>
           <div className="hero-manifesto">
+            <span className="eyebrow">NEW SEASON • EVERYDAY ELEVATED</span>
             <h1 className="reveal-h1" aria-label="Find your kind of good."><span className="mask"><span>FIND</span></span><span className="mask"><span>YOUR</span></span><span className="mask"><span>KIND</span></span><span className="mask"><em>OF GOOD.</em></span></h1>
+            <p className="hero-sub">Thirty things worth keeping. Curated in Ellisras and delivered to your door in Lephalale.</p>
             <div className="hero-actions">
-              <a onClick={()=>{handleViewEverything()}} className="btn-black magnetic">SHOP THE INDEX <ArrowUpRight size={16}/></a>
+              <a href="/?view=index" onClick={e=>{e.preventDefault(); handleViewEverything();}} className="btn-black magnetic">SHOP THE INDEX <ArrowUpRight size={16}/></a>
+              <a href="#story" className="btn-glass">OUR STORY</a>
+            </div>
+            <div className="hero-stats">
+              <div><b><CountUp to={Math.max(products.length,30)}/>+</b><span>CURATED PIECES</span></div>
+              <div><b>1–2</b><span>DAY DELIVERY</span></div>
+              <div><b><CountUp to={5}/></b><span>DAY RETURNS</span></div>
             </div>
           </div>
           <div className="hero-cards">
@@ -1857,69 +2306,65 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               <video autoPlay muted loop playsInline poster="https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1200&q=85" style={{width:"100%",height:"100%",objectFit:"cover"}}>
                 <source src="https://videos.pexels.com/video-files/18069234/18069234-uhd_1440_1440_24fps.mp4" type="video/mp4"/>
               </video>
+              <div className="float-chip c1"><Truck size={14}/> FREE DELIVERY OVER R1,000</div>
+              <div className="float-chip c2"><ShieldCheck size={14}/> SECURE PAYFAST</div>
+              <button type="button" className="spin-badge" onClick={handleViewEverything} aria-label="Shop the index">
+                <svg viewBox="0 0 120 120" aria-hidden="true"><defs><path id="spinPath" d="M60,60 m-44,0 a44,44 0 1,1 88,0 a44,44 0 1,1 -88,0"/></defs><text><textPath href="#spinPath">SHOP THE INDEX • SHOP THE INDEX • </textPath></text></svg>
+                <ArrowUpRight size={22}/>
+              </button>
               <div className="card-overlay"><span>THE NEW STANDARD</span><strong>Little things.<br/>Big difference.</strong></div>
             </div>
             <div className="hero-small-cards">
               <div className="mini-card"><PackageCheck size={18}/><strong>CURATED</strong><small>Not everything. Just the good stuff.</small></div>
-              <div className="mini-card dark"><Truck size={18}/><strong>DELIVERED</strong><small>Tracked across SA. No surprises.</small></div>
+              <div className="mini-card dark"><Truck size={18}/><strong>DELIVERED</strong><small>Tracked across Lephalale. No surprises.</small></div>
             </div>
           </div>
+          <a className="scroll-cue" href="#shop" aria-label="Scroll to the shop"><span/>SCROLL</a>
         </section>
         <section id="shop" className="shop">
           <div className="shop-head">
             <h2>INDEX <span>({visible.length})</span></h2>
-            <PillGlide className="tabs" options={categoryOptions} value={indexFilter} onChange={c=>{ setIndexFilter(c); setCategory(c); }} />
-            <button className="view-all" onClick={()=>{handleViewEverything()}}>VIEW EVERYTHING <ArrowUpRight size={14}/></button>
+            <button className="view-all" onClick={handleViewEverything}>VIEW EVERYTHING <ArrowUpRight size={14}/></button>
           </div>
-          {!loading&&!visible.length&&<div className="empty">NO RESULTS FOR "{search}" <button onClick={()=>{setSearch('');setCategory('All');setIndexFilter('All');setIndexSort('featured')}}>CLEAR</button></div>}
+          {filterBar}
+          {!loading&&!visible.length&&<div className="empty-state">{savedOnly ? 'Nothing saved yet — tap the heart on any product.' : search.trim() ? `NO RESULTS FOR “${search.trim()}”` : 'Nothing here yet.'} <button type="button" className="btn-ghost" onClick={()=>{setSearch(''); resetFilters();}}>CLEAR</button></div>}
           <div className="grid">
             {loading && [0,1,2,3,4,5].map(n=><SkeletonCard key={`sk${n}`}/>)}
-            {!loading && visible.map((p,i)=>
-              <article key={p.id} className={p.is_bestseller?"card big":"card"} onClick={(e)=>openProduct(p,e)} onPointerEnter={()=>prefetchReviews(p)} onTouchStart={()=>prefetchReviews(p)} style={{opacity: isOutOfStock(p)?0.55:1, '--i': Math.min(i,12)}}>
-                <div className="card-img"><img src={p.image_url} alt={p.name} loading="lazy"/><span className="tag" style={{background: isOutOfStock(p)?'#ff3b30': p.on_sale?'#F59E0B':undefined, color: isOutOfStock(p)||p.on_sale?'#fff':undefined}}>{isOutOfStock(p)?'OUT OF STOCK': p.is_bestseller?'BESTSELLER': p.on_sale?'SALE':p.category}</span>
-                  <HeartButton className="card-heart" active={wishlist.includes(p.id)} onToggle={()=>toggleWish(p)} />
-                  <button className={`add${justAdded===p.id?' done':''}`} aria-label="Add to bag" onClick={e=>{e.stopPropagation();
-                    const needsSize = p.unit === 'size';
-                    const needsColor = !!p.colors;
-                    if(needsSize || needsColor){
-                      openProduct(p);
-                      setNotice(`Please select ${needsSize ? 'a size' : ''}${needsSize && needsColor ? ' and ' : ''}${needsColor ? 'a colour' : ''} for ${p.name}`);
-                    } else {
-                      add(p);
-                    }
-                  }} disabled={isOutOfStock(p)}><IconSwap a={<Plus size={16}/>} b={<Check size={16}/>} swapped={justAdded===p.id}/></button>
-                </div>
-                <div className="card-info"><div><h3>{p.name}</h3><small>{p.category}</small>
-                </div><div style={{textAlign:'right', lineHeight:1.2}}>{p.on_sale?<>
-                <small style={{fontSize:9, fontWeight:700, opacity:.6}}>WAS 
-                  <span style={{textDecoration:'line-through'}}>{fmt(p.price)}</span></small><br/>
-                  <small style={{fontSize:9, fontWeight:700, color:'#92400E'}}>NOW</small> 
-                  <b style={{color:'#92400E'}}>{fmt(effectivePrice(p))}</b></>:<>
-                  <small style={{fontSize:9, fontWeight:700, opacity:.6}}>PRICE</small><br/><b>{fmt(p.price)}</b>
-                  </>}</div></div>
-              </article>
-            )}
+            {!loading && visible.map((p,i)=>renderCard(p,i,false))}
           </div>
         </section>
+        {recentProducts.length>0 && (
+          <Reveal className="recent" as="section">
+            <h3>RECENTLY VIEWED</h3>
+            <div className="recent-row">
+              {recentProducts.map(p=>(
+                <button key={p.id} type="button" className="recent-card" onClick={()=>openProduct(p)}>
+                  <img src={p.image_url} alt="" loading="lazy"/>
+                  <span><b>{p.name}</b><small>{fmt(effectivePrice(p))}</small></span>
+                </button>
+              ))}
+            </div>
+          </Reveal>
+        )}
         <section id="story" className="manifesto">
-          <div><h2>LESS NOISE.<br/>MORE<br/><em>MEANING.</em></h2></div>
-          <div><p>Urban Cart started with one question: what if we only sold things we'd keep?</p>
+          <Reveal><h2>LESS NOISE.<br/>MORE<br/><em>MEANING.</em></h2></Reveal>
+          <Reveal delay={120}><p>Urban Cart started with one question: what if we only sold things we'd keep?</p>
           <p>We don't do 10,000 products. We do 30 that matter. Tech that doesn't shout. Homeware that lasts. Everyday stuff that makes the day feel a little more considered.</p>
-          <p>Proudly built in Ellisras. <i><s>Shipping everywhere in South Africa.</s></i></p><a onClick={()=>{setTermsTab('Terms of service'); setShowTerms(true);}} className="btn-outline" style={{cursor:'pointer'}}>READ OUR RULES <ArrowUpRight size={14}/></a></div>
+          <p>Proudly built in Ellisras. <i><s>Shipping everywhere in South Africa.</s></i></p><a onClick={()=>{setTermsTab('Terms of service'); setShowTerms(true);}} className="btn-outline" style={{cursor:'pointer'}}>READ OUR RULES <ArrowUpRight size={14}/></a></Reveal>
         </section>
       </>
     )}
   </main>
   <footer className="footer">
     <div className="foot-links">
-      <button>
-        <img height='20px' width='40px' src='https://logos-world.net/wp-content/uploads/2020/04/Instagram-icon-Logo-2016-present.png' alt='instagram profile link' />
-      <a href='https://www.instagram.com/realurban_cart?mdxt=MTNhdm91Z3Jxb3E2Yw%3D%3D&utm_source=qr'>Stay Updated: Instagram</a>
-      </button>
-      <button>
-        <img height='20px' width='40px' src='https://www.svgrepo.com/show/489934/facebook.svg' alt='facebook profile link' />
-      <a href='https://www.facebook.com/profile.php?id=61554440545838'>Stay Updated: facebook</a>
-      </button>
+      <a className="foot-btn" href='https://www.instagram.com/realurban_cart?mdxt=MTNhdm91Z3Jxb3E2Yw%3D%3D&utm_source=qr' target="_blank" rel="noopener noreferrer">
+        <img height='20' width='40' src='https://logos-world.net/wp-content/uploads/2020/04/Instagram-icon-Logo-2016-present.png' alt='Instagram' />
+        <span>Stay Updated: Instagram</span>
+      </a>
+      <a className="foot-btn" href='https://www.facebook.com/profile.php?id=61554440545838' target="_blank" rel="noopener noreferrer">
+        <img height='20' width='40' src='https://www.svgrepo.com/show/489934/facebook.svg' alt='Facebook' />
+        <span>Stay Updated: Facebook</span>
+      </a>
     </div>
 
     <div className="foot-top">
@@ -1930,18 +2375,24 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
     <div className="foot-big">URBAN CART</div>
   </footer>
 
-  {notice&&<div className="toast"><Check size={14}/>{notice}<button onClick={()=>setNotice('')}><X size={12}/></button></div>}
+  <BackToTop lift={!!selectedProduct}/>
+
+  {selectedProduct && lightboxIdx!==null && (
+    <Lightbox images={pImages} index={Math.min(lightboxIdx, pImages.length-1)} name={selectedProduct.name} onClose={()=>setLightboxIdx(null)} onIndex={setLightboxIdx}/>
+  )}
+
+  {notice&&<div className="toast" role="status"><Check size={14}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={12}/></button></div>}
 
   {cartOpen&&<div className={`overlay${overlayCalm}`} onMouseDown={e=>{if(e.target===e.currentTarget)setCartOpen(false)}}>
     <aside className="drawer">
       <div className="drawer-head"><h2>BAG ({count})</h2><button onClick={()=>setCartOpen(false)} aria-label="Close bag"><X size={16}/></button></div>
       {!cart.length?<div className="empty-bag"><ShoppingBag size={28}/><h3>Bag is empty.</h3><p>Go add some good stuff.</p><button className="btn-black" onClick={()=>setCartOpen(false)}>SHOP NOW</button></div>:
       <>
-        <div className="cart-list" data-rubber>{cart.map(p=><div key={`${p.id}-${p.selectedSize||''}-${p.selectedColor||''}`} className="cart-item"><img src={p.image_url}/><div>
-          <h4>{p.name} {p.on_sale&&<span style={{background:'#F59E0B',fontSize:8,padding:'2px 4px'}}>SALE</span>}</h4>
+        <div className="cart-list" data-rubber>{cart.map(p=><div key={`${p.id}-${p.selectedSize||''}-${p.selectedColor||''}`} className="cart-item"><img src={p.image_url} alt={p.name}/><div>
+          <h4>{p.name} {p.on_sale&&<span style={{background:'#F59E0B',fontSize:8,padding:'2px 6px',borderRadius:999}}>SALE</span>}</h4>
           {p.unit && p.unit !== 'none' && (
             p.unit === 'size' ? (
-              <select value={p.selectedSize || ''} onChange={e=>changeSize(p.id, e.target.value, p.selectedColor, p.selectedSize)} style={{fontSize:11, padding:'4px 6px', border:'1px solid #121212', marginTop:4}}>
+              <select value={p.selectedSize || ''} onChange={e=>changeSize(p.id, e.target.value, p.selectedColor, p.selectedSize)} style={{fontSize:11, padding:'4px 6px', border:'1px solid #121212', borderRadius:8, marginTop:4}}>
                 {(p.unit_value || '').split(',').map(s => <option key={s.trim()} value={s.trim()}>{s.trim()}</option>)}
               </select>
             ) : (
@@ -1953,15 +2404,15 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           {p.on_sale ? <div style={{fontSize:11}}><span style={{opacity:.6}}>WAS <span style={{textDecoration:'line-through'}}>{fmt(p.original_price||p.price)}</span></span> <b style={{color:'#92400E'}}>NOW {fmt(effectivePrice(p))}</b></div> : <b>{fmt(effectivePrice(p))}</b>}<div className="qty"><button aria-label="Fewer" onClick={()=>changeQty(p.id,-1, p.selectedSize, p.selectedColor)}><Minus size={10}/></button><span>{p.quantity}</span><button aria-label="More" onClick={()=>changeQty(p.id,1, p.selectedSize, p.selectedColor)}><Plus size={10}/>
           </button></div></div><button className="remove" onClick={() => removeItem(p.id, p.selectedSize || '', p.selectedColor || '')}>REMOVE</button></div>)}
         </div>
-        
+
         <div className="cart-foot">
           <FreeDeliveryBar total={total} />
           <div className="sum"><span>SUBTOTAL ({count} items)</span><b>{fmt(total)}</b></div>
+          <p className="sum-note">{total>=1000 ? '✓ Free delivery unlocked' : 'Delivery R60 in Lephalale — free over R1,000. Final total shown before you pay.'}</p>
           <button className="btn-black full magnetic" onClick={handleCheckoutClick}>CHECKOUT — {fmt(total)} <ArrowUpRight size={14}/></button>
           {!user && <p style={{fontSize:11, color:'#ff3b30', textAlign:'center', marginTop:8}}>⚠ You must sign in to checkout</p>}
-          {/* MINI ACCESSORIES - under checkout */}
-            {(() => {
-              const picks = products.filter(p => 
+          {(() => {
+              const picks = products.filter(p =>
                 p.category?.toLowerCase() === 'accessories' &&
                 !cart.some(c => c.id === p.id) // don't show what's already in bag
               ).slice(0, 3);
@@ -1973,13 +2424,13 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                     {picks.map(p => {
                       const img = getProductImages(p)[0] || p.image_url;
                       return (
-                        <div key={p.id} style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}} onClick={()=>{ setCartOpen(false); openProduct(p); window.scrollTo({top:0, behavior:'smooth'}); }}>
-                          <img src={img} alt={p.name} style={{width:36, height:36, objectFit:'cover', border:'1px solid #121212', flexShrink:0}} />
+                        <div key={p.id} style={{display:'flex', alignItems:'center', gap:8, cursor:'pointer'}} onClick={()=>{ setCartOpen(false); openProduct(p); }}>
+                          <img src={img} alt={p.name} style={{width:36, height:36, objectFit:'cover', border:'1px solid #121212', borderRadius:8, flexShrink:0}} />
                           <div style={{flex:1, minWidth:0}}>
                             <div style={{fontSize:11, fontWeight:700, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{p.name}</div>
                             <div style={{fontSize:11, opacity:0.7}}>{fmt(effectivePrice(p))}</div>
                           </div>
-                          <button onClick={(e)=>{ e.stopPropagation(); add(p); }} style={{fontSize:10, fontWeight:800, background:'#121212', color:'#fff', border:'none', padding:'6px 8px', cursor:'pointer', flexShrink:0}}>+ ADD</button>
+                          <button onClick={(e)=>{ e.stopPropagation(); add(p); }} style={{fontSize:10, fontWeight:800, background:'#121212', color:'#fff', border:'none', borderRadius:999, padding:'7px 12px', cursor:'pointer', flexShrink:0}}>+ ADD</button>
                         </div>
                       );
                     })}
@@ -1997,8 +2448,8 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
     <section className="modal" style={{maxWidth:560, width:'94vw'}}>
       <div className="drawer-head"><h2>DELIVERY DETAILS</h2><button onClick={()=>setCheckoutOpen(false)} aria-label="Close checkout"><X size={16}/></button></div>
       {!user && (
-        <div style={{background:'#ff3b30', color:'#fff', padding:12, marginBottom:12, fontSize:12, fontWeight:700, textAlign:'center'}}>
-          PLEASE SIGN IN FIRST - <button onClick={()=>{setCheckoutOpen(false); setAccountOpen(true);}} style={{background:'#fff', color:'#121212', border:'none', padding:'4px 10px', fontWeight:700, marginLeft:6, cursor:'pointer'}}>SIGN IN / SIGN UP</button>
+        <div style={{background:'#ff3b30', color:'#fff', padding:12, marginBottom:12, borderRadius:12, fontSize:12, fontWeight:700, textAlign:'center'}}>
+          PLEASE SIGN IN FIRST - <button onClick={()=>{setCheckoutOpen(false); setAccountOpen(true);}} style={{background:'#fff', color:'#121212', border:'none', borderRadius:999, padding:'4px 12px', fontWeight:700, marginLeft:6, cursor:'pointer'}}>SIGN IN / SIGN UP</button>
         </div>
       )}
       {checkoutError && (
@@ -2013,17 +2464,19 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           .addr-row{display:grid; grid-template-columns:1fr 1fr; gap:12px}
           .type-btn{border:1px solid #D6D3D1; border-radius:12px; padding:12px 6px; background:#fff; cursor:pointer; text-align:center}
           .type-btn.active{border:2px solid #121212; background:#121212; color:#fff}
+          .field-hint{display:block; font-size:11px; font-weight:700; margin-top:5px}
+          .field-hint.ok{color:#166534}.field-hint.bad{color:#B45309}
         `}</style>
         <form onSubmit={placeOrder} style={{display:'flex', flexDirection:'column', gap:12}}>
           <div><span className="addr-label">Full Name *</span>
-          <input required value={form.full_name} onChange={e=>setField('full_name',e.target.value)} placeholder="Full Name" className="addr-input"/></div>
+          <input required value={form.full_name} onChange={e=>setField('full_name',e.target.value)} placeholder="Full Name" className="addr-input" autoComplete="name"/></div>
 
-          {/* PHONE + OTP - COMPLETED */}
+          {/* PHONE + OTP */}
           <div><span className="addr-label">Phone number *</span>
           <div style={{display:'flex', gap:10}}>
-            <div style={{display:'flex', flex:1, border:'1px solid #D6D3D1', borderRadius:12, height:52, overflow:'hidden'}}>
+            <div style={{display:'flex', flex:1, border:'1px solid #D6D3D1', borderRadius:12, height:52, overflow:'hidden', minWidth:0}}>
               <span style={{background:'#F3F4F6', padding:'0 12px', display:'grid', placeItems:'center', fontSize:13, fontWeight:700}}>ZA +27</span>
-              <input required type="tel" inputMode="numeric" pattern="[0-9+]*" value={form.phone} onChange={e=>setField('phone',e.target.value.replace(/[^0-9+]/g,''))} placeholder="082 000 0000" style={{flex:1, border:'none', outline:'none', padding:'0 14px'}}/>
+              <input required type="tel" inputMode="numeric" autoComplete="tel" pattern="[0-9+]*" value={form.phone} onChange={e=>setField('phone',e.target.value.replace(/[^0-9+]/g,''))} placeholder="082 000 0000" style={{flex:1, minWidth:0, border:'none', outline:'none', padding:'0 14px'}}/>
             </div>
             {!phoneVerified ? (
               <button type="button" onClick={sendPhoneOtp} disabled={busy} style={{height:52, padding:'0 14px', borderRadius:12, border:'1px solid #121212', background: phoneOtpSent ? '#121212' : '#fff', color: phoneOtpSent ? '#fff' : '#121212', fontWeight:800, fontSize:12, whiteSpace:'nowrap', cursor:'pointer'}}>
@@ -2033,6 +2486,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               <button type="button" disabled style={{height:52, padding:'0 14px', borderRadius:12, border:'1px solid #16A34A', background:'#DCFCE7', color:'#166534', fontWeight:800, fontSize:12}}>✓ Verified</button>
             )}
           </div>
+          {form.phone && <small className={`field-hint ${isValidSAphone(form.phone)?'ok':'bad'}`}>{isValidSAphone(form.phone) ? '✓ Looks good' : 'Use a SA number like 082 000 0000'}</small>}
 
           {phoneOtpSent && !phoneVerified && (
             <div className="otp-row" style={{display:'flex', gap:10, marginTop:10, flexWrap:'wrap'}}>
@@ -2089,7 +2543,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           </div>
 
           <div><span className="addr-label">Email *</span>
-          <input required type="email" value={form.email} onChange={e=>setField('email',e.target.value)} placeholder="Email" className="addr-input"/></div>
+          <input required type="email" autoComplete="email" value={form.email} onChange={e=>setField('email',e.target.value)} placeholder="Email" className="addr-input"/></div>
           <div><span className="addr-label">Address type *</span>
           <div style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:10}}>
             {[
@@ -2126,7 +2580,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           <div style={{position:'relative'}}><span className="addr-label">Address *</span>
           <input value={form.delivery_address} onChange={e=>{setField('delivery_address',e.target.value); searchAddress(e.target.value)}} placeholder="Start typing your street address..." className="addr-input" autoComplete="off"/>
           {addrResults.length>0 && (
-            <div className="addr-pop" style={{position:'absolute', top:52, left:0, right:0, background:'#fff', border:'1px solid #D6D3D1', borderRadius:12, boxShadow:'0 8px 24px rgba(0,0,0,.12)', zIndex:50, overflow:'hidden'}}>
+            <div className="addr-pop" style={{position:'absolute', top:72, left:0, right:0, background:'#fff', border:'1px solid #D6D3D1', borderRadius:12, boxShadow:'0 8px 24px rgba(0,0,0,.12)', zIndex:50, overflow:'hidden'}}>
               {addrResults.map((r,i)=>(
                 <div key={i} onClick={()=>pickAddress(r)} style={{padding:'12px 14px', cursor:'pointer', borderBottom:'1px solid #F3F4F6', fontSize:13}}>
                   {r.display_name}
@@ -2138,7 +2592,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           <input value={form.apt_suite} onChange={e=>setField('apt_suite',e.target.value)} placeholder="Apartment, suite, etc. (optional)" className="addr-input"/></div>
           <div><span className="addr-label">Suburb *</span>
           <input required value={form.suburb} onChange={e=>setField('suburb',e.target.value)} placeholder="Suburb" className="addr-input"/></div>
-          <div style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:10}}>
+          <div className="addr-trio" style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:10}}>
             <div><span className="addr-label">City *</span>
             <input required value={form.city} onChange={e=>setField('city',e.target.value)} placeholder="City" className="addr-input"/></div>
             <div><span className="addr-label">Province *</span>
@@ -2156,7 +2610,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               {form.complex_name ? form.complex_name + ', ' : ''}{form.unit_number ? 'Unit ' + form.unit_number + ', ' : ''}{form.delivery_address}, {form.suburb}, {form.city}, {form.province} {form.postal_code}
             </div>
           )}
-          <div style={{display:'flex', flexWrap:'wrap', gap:8, background:'#fff', border:'1px solid #E5DDD0', padding:10}}>
+          <div style={{display:'flex', flexWrap:'wrap', gap:8, background:'#fff', border:'1px solid #E5DDD0', borderRadius:12, padding:10}}>
             {[
               ['VISA','https://upload.wikimedia.org/wikipedia/commons/5/5e/Visa_Inc._logo.svg'],
               ['Mastercard','https://upload.wikimedia.org/wikipedia/commons/2/2a/Mastercard-logo.svg'],
@@ -2167,7 +2621,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               ['Mobicred','https://mobicred.co.za/wp-content/uploads/2021/06/mobicred-logo.png'],
               ['SnapScan','https://snapscan.co.za/wp-content/uploads/2020/02/snapscan-logo.png'],
             ].map(([name, src])=>(
-              <div key={name} style={{height:32, minWidth:64, border:'1px solid #E5DDD0', display:'flex', alignItems:'center', justifyContent:'center', padding:'4px 8px', background:'#fff'}}>
+              <div key={name} style={{height:32, minWidth:64, border:'1px solid #E5DDD0', borderRadius:8, display:'flex', alignItems:'center', justifyContent:'center', padding:'4px 8px', background:'#fff'}}>
                 <img src={src} alt={name} style={{maxHeight:20, maxWidth:58, objectFit:'contain'}} onError={e=>{e.target.style.display='none'}} />
                 <span style={{fontSize:9, fontWeight:800, marginLeft:4}} className="hide-if-logo">{name}</span>
               </div>
@@ -2189,7 +2643,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                   </div>
                   {isLephalale && <FreeDeliveryBar total={total} />}
                   {!isLephalale && form.postal_code && (
-                    <div style={{fontSize:11, background:'#FEE2E2', padding:'8px 10px', marginTop:6, fontWeight:700, color:'#991B1B'}}>
+                    <div style={{fontSize:11, background:'#FEE2E2', padding:'8px 10px', marginTop:6, fontWeight:700, color:'#991B1B', borderRadius:10}}>
                       ⚠ Delivery not available in this area yet — Lephalale / Ellisras only (0555, 0556, 0557). Coming Soon.
                     </div>
                   )}
@@ -2204,7 +2658,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         {/* Button to progress: the pay button fills like a progress bar while the order is prepared */}
         <button className={`btn-black full${busy?' btn-progress':''}`} disabled={busy || !user || !phoneVerified} type="submit" style={{height:48, opacity: (!phoneVerified || !user) ? 0.5 : 1, cursor: (!phoneVerified || !user) ? 'not-allowed' : 'pointer'}}>
             <span className="btn-label">
-              {!user ? 'SIGN IN TO PAY' : !phoneVerified ? 'VERIFY PHONE TO PAY' : busy ? 'PREPARING...' : `PAY ${fmt(grandTotal)} WITH PAYFAST`} 
+              {!user ? 'SIGN IN TO PAY' : !phoneVerified ? 'VERIFY PHONE TO PAY' : busy ? 'PREPARING...' : `PAY ${fmt(grandTotal)} WITH PAYFAST`}
               <ShieldCheck size={14} style={{marginLeft:6}}/>
             </span>
           </button>
@@ -2224,11 +2678,13 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <div className="avatar">{user.name[0]}</div><h3>{user.name}</h3><p>{user.email}</p>
         <div className="orders" data-rubber>
           {orders.slice(0,5).map(o=><div key={o.id} className="order-line"><span>#{o.id} • {new Date(o.created_at).toLocaleDateString()} • {o.delivery_status || o.status}</span><b>{fmt(o.total)} — {o.payment_status||o.status}</b></div>)}
-          <button className="btn-ghost full" style={{marginTop:8}} onClick={()=>{setAccountOpen(false); setActiveTab('track'); loadTracking();}}>VIEW ALL & TRACK →</button>
+          <button className="btn-ghost full" style={{marginTop:8}} onClick={openTrack}>VIEW ALL & TRACK →</button>
+          <button className="btn-ghost full" style={{marginTop:8}} onClick={()=>{setAccountOpen(false); openSaved();}}><Heart size={13}/> SAVED ITEMS ({savedCount})</button>
         </div>
         <div className="centered-actions">
           <button className="btn-outline full" onClick={logout}>SIGN OUT</button>
-          <HoldButton className="btn-ghost full delete-btn" duration={1600} disabled={busy} onConfirm={deleteAccount}>{busy?'DELETING...':'HOLD TO DELETE MY ACCOUNT'}</HoldButton>
+          <input type="password" autoComplete="current-password" className="delete-pw" placeholder="Password (needed to delete account)" value={deletePw} onChange={e=>setDeletePw(e.target.value)} />
+          <HoldButton className="btn-ghost full delete-btn" duration={1600} disabled={busy || !deletePw} onConfirm={deleteAccount}>{busy?'DELETING...':'HOLD TO DELETE MY ACCOUNT'}</HoldButton>
         </div>
         {user.role==='admin'&&<button className="btn-black full" style={{marginTop:12}} onClick={()=>{setAccountOpen(false);showAdmin()}}>ADMIN DASHBOARD</button>}
       </div>:<>
@@ -2238,29 +2694,30 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         </div>
         {authError && <div className="auth-error">{authError}</div>}
         <form onSubmit={submitAuth} className="auth-form">
-          {authMode==='register'&&<input required placeholder="Full name" value={authForm.name} onChange={e=>setAuthForm(f=>({...f,name:e.target.value}))}/>}
-          <input required type="email" placeholder="Email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))}/>
-          <input required type="password" placeholder="Password" value={authForm.password} onChange={e=>setAuthForm(f=>({...f,password:e.target.value}))}/>
+          {authMode==='register'&&<input required placeholder="Full name" autoComplete="name" value={authForm.name} onChange={e=>setAuthForm(f=>({...f,name:e.target.value}))}/>}
+          <input required type="email" placeholder="Email" autoComplete="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))}/>
+          <input required type="password" placeholder="Password" autoComplete={authMode==='login'?'current-password':'new-password'} minLength={authMode==='register'?8:undefined} value={authForm.password} onChange={e=>setAuthForm(f=>({...f,password:e.target.value}))}/>
+          {authMode==='register' && authForm.password && <small className={`field-hint ${authForm.password.length>=8?'ok':'bad'}`} style={{alignSelf:'flex-start', fontSize:11, fontWeight:700, color: authForm.password.length>=8?'#166534':'#B45309'}}>{authForm.password.length>=8 ? '✓ Strong enough' : `${8-authForm.password.length} more character${8-authForm.password.length>1?'s':''} needed`}</small>}
           {authMode==='login' && (
-        <button 
-          type="button" 
-          className="forgot-link" 
+        <button
+          type="button"
+          className="forgot-link"
           onClick={()=>{
-            setAccountOpen(false); // ✅ CLOSE login modal first
+            setAccountOpen(false);
             setTimeout(()=>{
-              setForgotOpen(true); 
+              setForgotOpen(true);
               setForgotEmail(authForm.email);
               setForgotStatus('');
             },150);
           }}
-          style={{cursor:'pointer', background:'none', border:'none', color:'#c7b18e', textDecoration:'underline', fontSize:'13px', marginTop:'8px', alignSelf:'flex-start'}}
+          style={{cursor:'pointer', background:'none', border:'none', color:'#8a6d3b', textDecoration:'underline', fontSize:'13px', marginTop:'8px', alignSelf:'flex-start'}}
         >
           Forgot password?
         </button>
           )}
           {authMode==='register' && (<div className="terms-box"><label className="terms-check">
             <input type="checkbox" checked={authForm.acceptTerms} onChange={e=>setAuthForm(f=>({...f, acceptTerms:e.target.checked}))}/>
-            <span>I agree to the 
+            <span>I agree to the
               <button type="button" onClick={()=>{
               setTermsFromSignup(true);
               setAccountOpen(false);
@@ -2275,24 +2732,24 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
   {/* FORGOT PASSWORD MODAL */}
 {forgotOpen && (
   <div className="modal-overlay" style={{zIndex:10020, position:'fixed', inset:0, background:'rgba(0,0,0,0.65)', display:'flex', alignItems:'center', justifyContent:'center', padding:16}} onClick={()=>setForgotOpen(false)}>
-    <div className="modal-box" onClick={e=>e.stopPropagation()} style={{maxWidth:'420px', width:'100%', background:'#FFFCF8', border:'2px solid #121212', borderRadius:0, boxShadow:'8px 8px 0 #121212', overflow:'hidden'}}>
+    <div className="modal-box" onClick={e=>e.stopPropagation()} style={{maxWidth:'420px', width:'100%', background:'#FFFCF8', border:'2px solid #121212', borderRadius:24, boxShadow:'8px 8px 0 #121212', overflow:'hidden'}}>
       <div className="modal-head" style={{background:'#121212', padding:'18px 20px', display:'flex', justifyContent:'space-between', alignItems:'center'}}>
-        <h3 style={{margin:0, color:'#E9D9BF', fontFamily:'Anton, sans-serif', fontSize:20, letterSpacing:1}}>RESET PASSWORD</h3>
-        <button onClick={()=>setForgotOpen(false)} aria-label="Close" style={{background:'#FFFCF8', border:'none', width:44, height:44, fontWeight:900, cursor:'pointer', fontSize:14}}>✕</button>
+        <h3 style={{margin:0, color:'#E9D9BF', fontFamily:'Anton, sans-serif', fontSize:20, letterSpacing:1, fontWeight:400}}>RESET PASSWORD</h3>
+        <button onClick={()=>setForgotOpen(false)} aria-label="Close" style={{background:'#FFFCF8', border:'none', borderRadius:999, width:44, height:44, fontWeight:900, cursor:'pointer', fontSize:14}}>✕</button>
       </div>
       <form onSubmit={handleForgotSubmit} style={{padding:'22px 20px', display:'flex', flexDirection:'column', gap:'14px'}}>
         <p style={{fontSize:'13px', color:'#57534E', lineHeight:'20px', margin:0}}>Enter your email — we'll send you a reset link <b style={{color:'#121212'}}>(expires in 1 hour)</b>. Check inbox & spam.</p>
         <label style={{fontSize:11, fontWeight:700, letterSpacing:1}}>EMAIL ADDRESS *</label>
-        <input 
-          type="email" 
-          required 
-          value={forgotEmail} 
+        <input
+          type="email"
+          required
+          value={forgotEmail}
           onChange={e=>setForgotEmail(e.target.value)}
           placeholder="your@email.com"
-          style={{height:48, padding:'0 14px', border:'2px solid #121212', borderBottom:'3px solid #121212', background:'#fff', fontSize:14, fontWeight:600, outline:'none', width:'100%', boxSizing:'border-box'}}
+          style={{height:48, padding:'0 14px', border:'2px solid #121212', borderRadius:12, background:'#fff', fontSize:14, fontWeight:600, outline:'none', width:'100%', boxSizing:'border-box'}}
         />
-        <button type="submit" style={{height:48, background:'#121212', color:'#FFFCF8', border:'2px solid #121212', fontWeight:800, fontSize:13, letterSpacing:1, cursor:'pointer', fontFamily:'Anton, sans-serif'}}>SEND RESET LINK →</button>
-        {forgotStatus && <div style={{fontSize:'12px', padding:'10px 12px', background: forgotStatus.includes('✅') ? '#F0FDF4' : '#FEF3C7', border:'1px solid #121212', borderLeft:'4px solid #121212', fontWeight:600}}>{forgotStatus}</div>}
+        <button type="submit" style={{height:48, background:'#121212', color:'#FFFCF8', border:'2px solid #121212', borderRadius:12, fontWeight:800, fontSize:13, letterSpacing:1, cursor:'pointer', fontFamily:'Anton, sans-serif'}}>SEND RESET LINK →</button>
+        {forgotStatus && <div style={{fontSize:'12px', padding:'10px 12px', background: forgotStatus.includes('✅') ? '#F0FDF4' : '#FEF3C7', border:'1px solid #121212', borderRadius:10, fontWeight:600}}>{forgotStatus}</div>}
         <p style={{fontSize:11, color:'#999', textAlign:'center', margin:0}}>Remember password? <button type="button" onClick={()=>{setForgotOpen(false); setAccountOpen(true);}} style={{background:'none', border:'none', textDecoration:'underline', fontWeight:700, cursor:'pointer'}}>Sign in</button></p>
       </form>
     </div>
@@ -2301,23 +2758,24 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
 {/* RESET PASSWORD MODAL */}
 {resetOpen && (
-  <div className="modal-overlay" style={{zIndex:10021}} onClick={()=>{setResetOpen(false); window.history.replaceState({}, '', '/');}}>
+  <div className="modal-overlay" style={{zIndex:10021}} onClick={()=>{setResetOpen(false); window.history.replaceState({uc:1, idx:0}, '', '/');}}>
     <div className="modal-box" onClick={e=>e.stopPropagation()} style={{maxWidth:'400px'}}>
       <div className="modal-head">
         <h3>Set New Password</h3>
-        <button onClick={()=>{setResetOpen(false); window.history.replaceState({}, '', '/');}} className="icon-x" aria-label="Close">✕</button>
+        <button onClick={()=>{setResetOpen(false); window.history.replaceState({uc:1, idx:0}, '', '/');}} className="icon-x" aria-label="Close">✕</button>
       </div>
       <form onSubmit={handleResetSubmit} style={{padding:'16px', display:'flex', flexDirection:'column', gap:'12px'}}>
-        <input 
-          type="password" 
-          required 
-          minLength={6}
-          value={resetPassword} 
+        <input
+          type="password"
+          required
+          minLength={8}
+          autoComplete="new-password"
+          value={resetPassword}
           onChange={e=>setResetPassword(e.target.value)}
-          placeholder="New password (min 6 chars)"
+          placeholder="New password (min 8 chars)"
           style={{padding:'12px', border:'1px solid #ddd', borderRadius:'8px'}}
         />
-        <button type="submit" className="btn-primary">Reset Password</button>
+        <button type="submit" className="btn-black">Reset Password</button>
         {resetStatus && <div style={{fontSize:'13px', padding:'8px', background:'#FEF3C7', borderRadius:'6px'}}>{resetStatus}</div>}
       </form>
     </div>
@@ -2330,7 +2788,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       <div className="drawer-head"><h2>Terms and policies</h2><button onClick={()=>closeTerms()} aria-label="Close"><X size={16}/></button></div>
 
       <label style={{fontSize:11, fontWeight:700}}>Policy</label>
-      <select value={termsTab} onChange={e=>setTermsTab(e.target.value)} style={{width:'100%', height:46, border:'2px solid #121212', padding:'0 12px', margin:'6px 0 14px', fontSize:14, fontWeight:600, background:'#fff'}}>
+      <select value={termsTab} onChange={e=>setTermsTab(e.target.value)} style={{width:'100%', height:46, border:'2px solid #121212', borderRadius:12, padding:'0 12px', margin:'6px 0 14px', fontSize:14, fontWeight:600, background:'#fff'}}>
         <option>Shipping</option>
         <option>Refund policy</option>
         <option>Privacy policy</option>
@@ -2376,7 +2834,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <>
           <p>We comply with the <b>Protection of Personal Information Act 4 of 2013 (POPIA)</b>.</p>
           <ul>
-            <li>We collect: name, email, phone, delivery address, order history</li>
+            <li>We collect: name, email, phone, delivery address, order history, saved items</li>
             <li>Used only to fulfil orders, delivery, PayFast payment, and support</li>
             <li>We never sell your data. PayFast processes card payments securely - we don't store card numbers</li>
             <li>You may request access, correction or deletion of your data at any time</li>
@@ -2409,14 +2867,14 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
   {adminOpen&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setAdminOpen(false)}}>
     <section className="modal wide-modal" style={{maxWidth:980, width:'96vw'}}>
       <div className="drawer-head"><h2>ADMIN — {adminTab.toUpperCase()}</h2><button onClick={()=>setAdminOpen(false)} aria-label="Close admin"><X size={16}/></button></div>
-      <div className="auth-switch" style={{display:'flex', gap:6, flexWrap:'wrap', justifyContent:'center'}}>
+      <div className="auth-switch admin-tabs" style={{display:'flex', gap:6, flexWrap:'wrap', justifyContent:'center'}}>
         <button className={adminTab==='dashboard'?'on':''} onClick={()=>setAdminTab('dashboard')}><TrendingUp size={12} style={{display:'inline'}}/> DASHBOARD</button>
         <button className={adminTab==='orders'?'on':''} onClick={()=>setAdminTab('orders')}>ORDERS ({adminOrders.length})</button>
         <button className={adminTab==='products'?'on':''} onClick={()=>setAdminTab('products')}>PRODUCTS ({products.length})</button>
         <button className={adminTab==='categories'?'on':''} onClick={()=>setAdminTab('categories')}>CATEGORIES ({categories.length})</button>
         <button className={adminTab==='customers'?'on':''} onClick={()=>setAdminTab('customers')}><Users size={12} style={{display:'inline'}}/> CUSTOMERS ({adminUsers.length})</button>
         <button className={adminTab==='staff'?'on':''} onClick={()=>setAdminTab('staff')}><Crown size={12} style={{display:'inline'}}/> STAFF</button>
-                <button className={adminTab==='reviews'?'on':''} onClick={()=>setAdminTab('reviews')}>⭐ REVIEWS ({adminReviews.length})</button>
+        <button className={adminTab==='reviews'?'on':''} onClick={()=>setAdminTab('reviews')}>⭐ REVIEWS ({adminReviews.length})</button>
       </div>
 
       {adminTab==='dashboard' && (
@@ -2427,15 +2885,15 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             <div style={{border:'2px solid #121212', padding:12, background:'#fff'}}><small style={{fontSize:9, fontWeight:700}}>TOTAL REVENUE</small><div style={{fontFamily:'Anton', fontSize:22}}>{fmt(analytics.totalRev)}</div><small>{analytics.totalOrders} orders</small></div>
             <div style={{border:'2px solid #121212', padding:12, background:'#fff'}}><small style={{fontSize:9, fontWeight:700}}>PENDING / FAILED</small><div style={{fontFamily:'Anton', fontSize:22}}>{analytics.pending} / {analytics.failed}</div><small>needs attention</small></div>
           </div>
-          <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:12}}>
+          <div className="dash-two" style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:12}}>
             <div style={{border:'2px solid #121212', padding:12}}>
-              <h3 style={{fontFamily:'Anton', margin:'0 0 10px', fontSize:16}}><DollarSign size={14} style={{display:'inline'}}/> BEST SELLERS</h3>
+              <h3 style={{fontFamily:'Anton', margin:'0 0 10px', fontSize:16, fontWeight:400}}><DollarSign size={14} style={{display:'inline'}}/> BEST SELLERS</h3>
               {!analytics.best.length && <p style={{fontSize:11, opacity:.6}}>No sales yet</p>}
-              {analytics.best.map(b=><div key={b.id} style={{display:'flex', justifyContent:'space-between', padding:'8px 0', borderBottom:'1px solid #eee', fontSize:11}}><b>{b.name}</b><span>{b.qty} sold • {fmt(b.total)}</span></div>)}
+              {analytics.best.map(b=><div key={b.id} style={{display:'flex', justifyContent:'space-between', gap:8, padding:'8px 0', borderBottom:'1px solid #eee', fontSize:11}}><b>{b.name}</b><span>{b.qty} sold • {fmt(b.total)}</span></div>)}
             </div>
             <div style={{border:'2px solid #121212', padding:12}}>
-              <h3 style={{fontFamily:'Anton', margin:'0 0 10px', fontSize:16}}><Bell size={14} style={{display:'inline'}}/> NEW ORDERS (24h)</h3>
-              {adminOrders.filter(o=> (Date.now()-new Date(o.created_at).getTime())<86400000).slice(0,5).map(o=><div key={o.id} style={{display:'flex', justifyContent:'space-between', padding:'8px 0', borderBottom:'1px solid #eee', fontSize:11}}><span>#{o.id} {o.customer_name||o.full_name}</span><b>{fmt(o.total)} • {o.payment_status||o.status}</b></div>)}
+              <h3 style={{fontFamily:'Anton', margin:'0 0 10px', fontSize:16, fontWeight:400}}><Bell size={14} style={{display:'inline'}}/> NEW ORDERS (24h)</h3>
+              {adminOrders.filter(o=> (Date.now()-new Date(o.created_at).getTime())<86400000).slice(0,5).map(o=><div key={o.id} style={{display:'flex', justifyContent:'space-between', gap:8, padding:'8px 0', borderBottom:'1px solid #eee', fontSize:11}}><span>#{o.id} {o.customer_name||o.full_name}</span><b>{fmt(o.total)} • {o.payment_status||o.status}</b></div>)}
             </div>
           </div>
         </div>
@@ -2444,7 +2902,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       {adminTab==='orders' && (
         <div>
           <div style={{display:'flex', gap:6, flexWrap:'wrap', marginBottom:12}}>
-            {['all','new','paid','failed','processing','shipped','delivered','cancelled','refunded'].map(f=><button key={f} onClick={()=>setOrderFilter(f)} style={{height:32, padding:'0 12px', border:'2px solid #121212', background: orderFilter===f ? '#121212':'#fff', color: orderFilter===f ? '#fff':'#121212', fontSize:10, fontWeight:700}}>{f.toUpperCase()}</button>)}
+            {['all','new','paid','failed','processing','shipped','delivered','cancelled','refunded'].map(f=><button key={f} onClick={()=>setOrderFilter(f)} style={{height:32, padding:'0 12px', border:'2px solid #121212', borderRadius:999, background: orderFilter===f ? '#121212':'#fff', color: orderFilter===f ? '#fff':'#121212', fontSize:10, fontWeight:700}}>{f.toUpperCase()}</button>)}
           </div>
           <div style={{maxHeight:'65vh', overflow:'auto'}}>
             {filteredOrders.map(o=>(
@@ -2461,7 +2919,6 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                 {o.cancel_reason && <p style={{fontSize:11, background:'#fff', border:'1px dashed #ff3b30', padding:6}}>Reason: {o.cancel_reason}</p>}
                 <div style={{display:'flex', gap:6, marginTop:8, flexWrap:'wrap'}}>
                   <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>{setEditingOrder(o); setEditData({delivery_status:o.delivery_status||o.status, current_location:o.current_location||'Warehouse - Lephalale', eta:o.eta||'2-3 days', tracking_note:''});}}>UPDATE TRACKING</button>
-                  {/* FIX B: DB-safe lowercase values */}
                   <select value={toSafeStatus(o.status)} onChange={e=>updateStatus(o.id,e.target.value)} style={{border:'2px solid #121212', fontSize:10, fontWeight:700, height:32}}>
                     {['pending','paid','processing','shipped','delivered','cancelled','refunded'].map(s=><option key={s} value={s}>{s.toUpperCase()}</option>)}
                   </select>
@@ -2511,7 +2968,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             {!adminReviews.length && <div className="empty">No reviews yet.</div>}
             {adminReviews.map(r=>(
               <div key={r.id} style={{border:'2px solid #121212', padding:12, background:'#FFFCF8', display:'flex', gap:12}}>
-                <img src={r.image_url} style={{width:56, height:56, objectFit:'cover', border:'1px solid #121212', flexShrink:0}} />
+                <img src={r.image_url} alt="" style={{width:56, height:56, objectFit:'cover', border:'1px solid #121212', flexShrink:0}} />
                 <div style={{flex:1, minWidth:0}}>
                   <div style={{display:'flex', justifyContent:'space-between', gap:8, flexWrap:'wrap'}}>
                     <b style={{fontSize:12}}>{r.product_name || `Product #${r.product_id}`} — #{r.id}</b>
@@ -2536,22 +2993,22 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       {adminTab==='staff' && (
         <div>
           <div style={{background:'#fff3cd', border:'2px solid #121212', padding:10, marginBottom:12, fontSize:11}}><b>Staff management:</b> Make trusted users admin. Admins can see this panel. Be careful.</div>
-          {adminUsers.filter(u=>u.role==='admin').map(u=><div key={u.id} style={{border:'2px solid #121212', padding:12, marginBottom:8, background:'#FFFCF8', display:'flex', justifyContent:'space-between', alignItems:'center'}}><div><b>{u.name}</b> — {u.email} <span style={{background:'#121212', color:'#C9A87A', padding:'2px 6px', fontSize:9}}>ADMIN</span></div><button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>makeAdmin(u)}>REMOVE</button></div>)}
+          {adminUsers.filter(u=>u.role==='admin').map(u=><div key={u.id} style={{border:'2px solid #121212', padding:12, marginBottom:8, background:'#FFFCF8', display:'flex', justifyContent:'space-between', alignItems:'center', gap:8, flexWrap:'wrap'}}><div><b>{u.name}</b> — {u.email} <span style={{background:'#121212', color:'#C9A87A', padding:'2px 6px', fontSize:9}}>ADMIN</span></div><button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>makeAdmin(u)}>REMOVE</button></div>)}
           {!adminUsers.filter(u=>u.role==='admin').length && <div className="empty">No admins besides you</div>}
-          <h3 style={{fontFamily:'Anton', marginTop:16}}>ALL USERS — PROMOTE TO STAFF</h3>
-          {filteredUsers.filter(u=>u.role!=='admin').slice(0,20).map(u=><div key={u.id} style={{display:'flex', justifyContent:'space-between', padding:'8px 0', borderBottom:'1px solid #ddd', fontSize:11}}><span>{u.name} • {u.email}</span><button className="btn-black" style={{height:28, fontSize:10}} onClick={()=>makeAdmin(u)}>MAKE ADMIN</button></div>)}
+          <h3 style={{fontFamily:'Anton', marginTop:16, fontWeight:400}}>ALL USERS — PROMOTE TO STAFF</h3>
+          {filteredUsers.filter(u=>u.role!=='admin').slice(0,20).map(u=><div key={u.id} style={{display:'flex', justifyContent:'space-between', gap:8, padding:'8px 0', borderBottom:'1px solid #ddd', fontSize:11}}><span>{u.name} • {u.email}</span><button className="btn-black" style={{height:28, fontSize:10}} onClick={()=>makeAdmin(u)}>MAKE ADMIN</button></div>)}
         </div>
       )}
 
       {adminTab==='categories' && (
         <div style={{ background: '#fff', borderRadius: 16, padding: 20, marginBottom: 20 }}>
           <h3 style={{ margin: '0 0 12px' }}>Categories</h3>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap:'wrap' }}>
             <input
               value={catName}
               onChange={e => setCatName(e.target.value)}
               placeholder="New category name, e.g. Earrings"
-              style={{ flex: 1, padding: '12px 14px', borderRadius: 10, border: '1px solid #E5D5B7' }}
+              style={{ flex: '1 1 200px', padding: '12px 14px', borderRadius: 10, border: '1px solid #E5D5B7' }}
             />
             <button
               onClick={async () => {
@@ -2598,15 +3055,15 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       {adminTab==='products' && (
         <div>
           <form onSubmit={editingId? saveEdit : createProduct} className="auth-form" style={{padding:16, border:'2px solid var(--ink)', background:'#fff'}}>
-            <h3 style={{fontFamily:'Anton', margin:'0 0 8px'}}>{editingId? `EDIT #${editingId}` : 'CREATE NEW PRODUCT'}</h3>
+            <h3 style={{fontFamily:'Anton', margin:'0 0 8px', fontWeight:400}}>{editingId? `EDIT #${editingId}` : 'CREATE NEW PRODUCT'}</h3>
             <input required placeholder="Name" value={prodForm.name} onChange={e=>setProdForm(f=>({...f,name:e.target.value}))}/>
-            <div style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8}}>
+            <div className="trio" style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8}}>
               <select value={prodForm.category} onChange={e=>setProdForm(f=>({...f,category:e.target.value}))}>{categoryOptions.filter(c=>c!=='All').map(c=><option key={c}>{c}</option>)}</select>
               <input required type="number" step="0.01" placeholder="Price ZAR" value={prodForm.price} onChange={e=>setProdForm(f=>({...f,price:e.target.value}))}/>
               <input required type="number" placeholder="Stock" value={prodForm.stock} onChange={e=>setProdForm(f=>({...f,stock:e.target.value}))}/>
             </div>
 
-            <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:10}}>
+            <div className="duo" style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:10}}>
               <label>MEASURED IN
                 <select value={prodForm.unit || 'none'} onChange={e=>setProdForm(f=>({...f, unit:e.target.value}))} style={{width:'100%', padding:10, border:'2px solid #121212'}}>
                   <option value="none">No measurement</option>
@@ -2621,12 +3078,12 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                 </select>
               </label>
               {prodForm.unit !== 'none' && (
-                <label>{prodForm.unit === 'size' ? 'SIZES - comma separated' : 'VALUE - e.g. 500'} 
-                  <input 
-                    value={prodForm.unit_value || ''} 
-                    onChange={e=>setProdForm(f=>({...f, unit_value:e.target.value}))} 
-                    placeholder={prodForm.unit === 'size' ? 'S,M,L,XL' : '500'} 
-                    style={{width:'100%', padding:10, border:'2px solid #121212'}} 
+                <label>{prodForm.unit === 'size' ? 'SIZES - comma separated' : 'VALUE - e.g. 500'}
+                  <input
+                    value={prodForm.unit_value || ''}
+                    onChange={e=>setProdForm(f=>({...f, unit_value:e.target.value}))}
+                    placeholder={prodForm.unit === 'size' ? 'S,M,L,XL' : '500'}
+                    style={{width:'100%', padding:10, border:'2px solid #121212'}}
                   />
                 </label>
               )}
@@ -2646,10 +3103,10 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                 />
               )}
               <small style={{fontSize:10, opacity:.6}}>Separate with commas. Leave off if product has 1 colour.</small>
-            </div>  
+            </div>
 
 
-            <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:8}}>
+            <div className="duo" style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:8}}>
               <div style={{display:'flex', gap:10, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><Toggle label="On sale" checked={!!prodForm.on_sale} onChange={v=>setProdForm(f=>({...f,on_sale:v}))}/><span style={{fontSize:11, fontWeight:700}}><Tag size={12} style={{display:'inline'}}/> ON SALE</span></div>
               <input type="number" step="0.01" placeholder="Sale price (if on sale)" value={prodForm.sale_price} onChange={e=>setProdForm(f=>({...f,sale_price:e.target.value}))} style={{height:44, border:'2px solid #121212', padding:'0 12px'}} disabled={!prodForm.on_sale}/>
             </div>
@@ -2676,7 +3133,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           <div style={{display:'flex', flexDirection:'column', gap:8, maxHeight:'35vh', overflow:'auto', marginTop:12}}>
             {products.map(p=><div key={p.id} className="admin-row" style={{opacity: isOutOfStock(p)?0.6:1}}>
               <div style={{display:'flex', gap:10, alignItems:'center', flex:1, minWidth:0}}>
-                <img src={p.image_url} style={{width:48, height:48, objectFit:'cover', border:'1px solid var(--ink)', flexShrink:0}}/>
+                <img src={p.image_url} alt="" style={{width:48, height:48, objectFit:'cover', border:'1px solid var(--ink)', flexShrink:0}}/>
                 <div style={{minWidth:0}}>
                   <b style={{display:'block', wordBreak:'break-word'}}>{p.name} {p.on_sale&&<span style={{background:'#F59E0B', color:'#fff', padding:'1px 5px', fontSize:8}}>SALE</span>} {isOutOfStock(p)&&<span style={{background:'#ff3b30', color:'#fff', padding:'1px 5px', fontSize:8}}>OUT</span>}</b>
                   <small style={{display:'block', wordBreak:'break-word'}}>{p.category} • {p.on_sale?`${fmt(p.sale_price)} (was ${fmt(p.price)})`:fmt(p.price)} • Stock {p.stock} • {p.is_active?'Active':'Hidden'}</small>
@@ -2706,19 +3163,13 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
   </div>}
   {/* COOKIE BANNER */}
     {!cookieConsent && (
-      <div style={{
-        position:'fixed', bottom:0, left:0, right:0, zIndex:9999,
-        background:'#121212', color:'#FFFCF8',
-        display:'flex', alignItems:'center', gap:12, flexWrap:'wrap',
-        padding:'12px 16px', borderTop:'2px solid #C9A87A',
-        fontSize:12, lineHeight:1.5
-      }}>
+      <div className="cookie-bar" role="dialog" aria-label="Cookie notice">
         <span style={{flex:1, minWidth:220}}>
           We use cookies to keep your bag saved and make checkout work. By continuing, you agree to our <span onClick={()=>{ setShowTerms(true); setTermsTab('Privacy policy'); }} style={{textDecoration:'underline', cursor:'pointer', color:'#E9D9BF'}}>Privacy Policy</span>.
         </span>
         <button onClick={()=>{ localStorage.setItem('uc_cookie_consent','yes'); setCookieConsent(true); }} style={{
-          background:'#E9D9BF', color:'#121212', border:'none',
-          padding:'8px 16px', fontWeight:800, fontSize:11, letterSpacing:1, cursor:'pointer', flexShrink:0
+          background:'#E9D9BF', color:'#121212', border:'none', borderRadius:999,
+          padding:'9px 18px', fontWeight:800, fontSize:11, letterSpacing:1, cursor:'pointer', flexShrink:0
         }}>
           GOT IT
         </button>

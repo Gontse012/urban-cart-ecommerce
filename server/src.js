@@ -63,7 +63,6 @@ const multiline = (v, max = 5000) => String(v ?? '').replace(/\u0000/g, '').trim
 const ALLOWED_STATUS = ['pending', 'paid', 'processing', 'shipped', 'delivered', 'cancelled', 'refunded', 'refund_pending', 'failed'];
 const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(8).toString('hex'), 12); // equalises login timing
 const toE164 = p => '+27' + normalizePhone(p).slice(1);
-const otpStore = new Map();
 
 const parseHist = v => {
   try {
@@ -115,7 +114,7 @@ async function sendSms(phone, message) {
     if (!r.ok) throw new Error('SMS provider error ' + r.status + ' ' + JSON.stringify(data));
     return true;
   }
-  console.log('[SMS] No provider configured, OTP would be:', message);
+  console.log('[SMS] No provider configured. OTP was generated but not sent.');
   return false;
 }
 
@@ -182,6 +181,24 @@ async function generateDeliveryPdfBuffer(order, items) {
   });
 }
 
+function getTransporter() {
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const port = Number(process.env.SMTP_PORT || 465);
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!user || !pass) {
+    console.log('[EMAIL] SMTP NOT configured - SMTP_USER or SMTP_PASS missing');
+    return null;
+  }
+  return nodemailer.createTransport({
+    host, port, secure: port === 465,
+    auth: { user, pass },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
+  });
+}
+
 async function sendViaResend({ to, subject, text, html, pdfBuffer, pdfName }) {
   console.log('[EMAIL] trying Resend to:', to, 'from:', FROM_EMAIL, 'hasKey:', !!RESEND_API_KEY);
   if (RESEND_API_KEY) {
@@ -196,7 +213,6 @@ async function sendViaResend({ to, subject, text, html, pdfBuffer, pdfName }) {
       const data = await r.json().catch(() => ({}));
       console.log('[EMAIL] Resend response:', r.status, JSON.stringify(data));
       if (r.ok) return { ok: true, id: data.id };
-      // fall through to SMTP on Resend failure (e.g. 403 test-domain block)
       console.log('[EMAIL] Resend failed, trying SMTP...');
     } catch (e) {
       console.log('[EMAIL] Resend exception, trying SMTP:', e.message);
@@ -222,30 +238,6 @@ async function sendViaResend({ to, subject, text, html, pdfBuffer, pdfName }) {
     console.log('[EMAIL] SMTP FAILED:', e.message);
     return { ok: false, error: e.message };
   }
-}
-
-async function sendEmailResend(toOrObj, subject, html) {
-  if (typeof toOrObj === 'object' && toOrObj !== null) return sendViaResend(toOrObj);
-  return sendViaResend({ to: toOrObj, subject, html });
-}
-
-function getTransporter() {
-  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-  const port = Number(process.env.SMTP_PORT || 465);
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  console.log('[EMAIL] getTransporter - hasUser:', !!user, 'hasPass:', !!pass, 'host:', host, 'port:', port);
-  if (!user || !pass) {
-    console.log('[EMAIL] SMTP NOT configured - SMTP_USER or SMTP_PASS missing in Render');
-    return null;
-  }
-  return nodemailer.createTransport({
-    host, port, secure: port === 465,
-    auth: { user, pass },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000
-  });
 }
 
 async function sendDeliveryNoteEmail(order, items) {
@@ -342,9 +334,10 @@ async function sendDeliveryNoteEmail(order, items) {
     </body>
     </html>`;
     const recipients = [ADMIN_EMAIL, order.email].filter(Boolean);
-    const resendResult = await sendViaResend({ to: recipients, subject, text, html, pdfBuffer: buffer, pdfName: `DELIVERY-${order.id}.pdf` });    if (resendResult && resendResult.ok) {
-      console.log(`Delivery note #${order.id} sent via Resend`);
-      return { ok: true, via: 'resend' };
+    const resendResult = await sendViaResend({ to: recipients, subject, text, html, pdfBuffer: buffer, pdfName: `DELIVERY-${order.id}.pdf` });
+    if (resendResult && resendResult.ok) {
+      console.log(`Delivery note #${order.id} sent`);
+      return { ok: true, via: resendResult.via || 'resend' };
     }
     return { ok: false, reason: resendResult?.error || 'not_configured' };
   } catch (err) {
@@ -391,35 +384,29 @@ async function onOrderPaid(orderId) {
   const [oRows] = await pool.query('SELECT * FROM orders WHERE id=?', [orderId]);
   if (!oRows.length) return;
   const o = oRows[0];
-    try { await sendDeliveryOnce(orderId); } catch (e) { console.error('delivery note failed', orderId, e.message); }
+  try { await sendDeliveryOnce(orderId); } catch (e) { console.error('delivery note failed', orderId, e.message); }
   if (o.customer_id) {
     try { await pool.execute('DELETE FROM carts WHERE user_id=?', [o.customer_id]); } catch (e) { console.error('clear cart failed', e.message); }
     try { await pool.execute('UPDATE customers SET total_spent = total_spent + ? WHERE id=?', [o.total, o.customer_id]); } catch (e) { console.error('total_spent failed', e.message); }
   }
 }
 
+// FIXED: the previous version read `rows` before it was declared (ReferenceError) so paid orders could never complete.
 async function markOrderPaid(orderId, pfPaymentId) {
   const [r] = await pool.execute(
     "UPDATE orders SET payment_status='paid', status='paid', delivery_status='Paid - Processing', payment_method='PayFast', payfast_id=? WHERE id=? AND status='pending'",
     [pfPaymentId ? String(pfPaymentId).slice(0, 100) : null, orderId]);
-    if (rows[0]?.status === 'paid') {
-  // Duplicate ITN - order already paid, but make SURE cart is empty
-  // AND make sure the delivery note went out
-      if (rows[0].customer_id) {
-        await pool.execute('DELETE FROM carts WHERE user_id=?', [rows[0].customer_id]);
-      }
-      try { await sendDeliveryOnce(orderId); } catch (e) { console.error('delivery note retry failed', orderId, e.message); }
-      return;
+  if (r.affectedRows) return onOrderPaid(orderId);
+
+  const [rows] = await pool.query('SELECT status, customer_id FROM orders WHERE id=?', [orderId]);
+  if (rows[0]?.status === 'paid') {
+    // Duplicate ITN - order already paid, but make SURE the cart is empty and the delivery note went out
+    if (rows[0].customer_id) {
+      await pool.execute('DELETE FROM carts WHERE user_id=?', [rows[0].customer_id]);
     }
-    if (r.affectedRows) return onOrderPaid(orderId);
-    const [rows] = await pool.query('SELECT status, customer_id FROM orders WHERE id=?', [orderId]);
-    if (rows[0]?.status === 'paid') {
-      // Duplicate ITN - order already paid, but make SURE cart is empty
-      if (rows[0].customer_id) {
-        await pool.execute('DELETE FROM carts WHERE user_id=?', [rows[0].customer_id]);
-      }
-      return;
-    }
+    try { await sendDeliveryOnce(orderId); } catch (e) { console.error('delivery note retry failed', orderId, e.message); }
+    return;
+  }
 
   console.warn(`Payment received for order #${orderId} in status "${rows[0]?.status}" - manual review needed`);
   await sendViaResend({
@@ -470,14 +457,8 @@ app.post('/api/payfast/notify', express.urlencoded({ extended: false, limit: '20
 app.use('/api', globalLimiter);
 const auth = makeAuth(pool);
 
-app.post('/api/admin/test-email', wrap(async (_req, res) => {
-  const result = await sendViaResend({
-    to: ADMIN_EMAIL,
-    subject: 'Urban Cart - Test Email',
-    html: '<p>If you got this, email works. FROM is ' + FROM_EMAIL + '</p>'
-  });
-  res.json({ to: ADMIN_EMAIL, from: FROM_EMAIL, hasKey: !!RESEND_API_KEY, result });
-}));
+// REMOVED: the unauthenticated /api/admin/test-email route. It sat above the admin guard, so anyone on the
+// internet could trigger emails from your account and see your FROM address / whether a key is set.
 
 app.use('/api/admin', auth, adminOnly); // every admin route is protected from this one line
 
@@ -489,32 +470,6 @@ async function ensureSchema() {
     name VARCHAR(100) NOT NULL UNIQUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`);
-
-  app.post('/api/admin/categories', wrap(async (req, res) => {
-  const name = cleanText(req.body.name, 60);
-  if (!name) return res.status(400).json({ error: 'Category name required' });
-  const [dup] = await pool.execute('SELECT id FROM categories WHERE LOWER(name)=LOWER(?)', [name]);
-  if (dup.length) return res.status(409).json({ error: 'That category already exists' });
-  const [r] = await pool.execute('INSERT INTO categories(name) VALUES(?)', [name]);
-  res.status(201).json({ id: r.insertId, name });
-}));
-
-app.put('/api/admin/categories/:id', wrap(async (req, res) => {
-  const id = asId(req.params.id);
-  const name = cleanText(req.body.name, 60);
-  if (!id || !name) return res.status(400).json({ error: 'Valid id and name required' });
-  const [r] = await pool.execute('UPDATE categories SET name=? WHERE id=?', [name, id]);
-  if (!r.affectedRows) return res.status(404).json({ error: 'Category not found' });
-  res.json({ id, name });
-}));
-
-app.delete('/api/admin/categories/:id', wrap(async (req, res) => {
-  const id = asId(req.params.id);
-  if (!id) return res.status(400).json({ error: 'Invalid id' });
-  await pool.execute('UPDATE products SET category_id=NULL WHERE category_id=?', [id]);
-  await pool.execute('DELETE FROM categories WHERE id=?', [id]);
-  res.json({ ok: true });
-}));
 
   await pool.execute(`
     CREATE TABLE IF NOT EXISTS phone_otps (
@@ -567,6 +522,18 @@ app.delete('/api/admin/categories/:id', wrap(async (req, res) => {
     try { await pool.query('ALTER TABLE carts DROP INDEX unique_user_product'); } catch {}
     try { await pool.query('ALTER TABLE carts ADD UNIQUE KEY unique_user_product_variant (user_id, product_id, selected_size, selected_color)'); } catch {}
 
+    // NEW: saved items ("likes") now live in the database, one row per customer + product
+    await pool.execute(`
+      CREATE TABLE IF NOT EXISTS wishlists (
+        user_id INT NOT NULL,
+        product_id INT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, product_id),
+        KEY wishlist_product_idx (product_id),
+        FOREIGN KEY (user_id) REFERENCES customers(id) ON DELETE CASCADE,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      )`);
+
     await pool.execute(`
       CREATE TABLE IF NOT EXISTS password_resets (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -584,7 +551,7 @@ app.delete('/api/admin/categories/:id', wrap(async (req, res) => {
       'ADD COLUMN active TINYINT(1) DEFAULT 1',
       'ADD COLUMN images JSON NULL',
       'ADD COLUMN colors TEXT NULL',
-      'ADD COLUMN sizes TEXT NULL', 
+      'ADD COLUMN sizes TEXT NULL',
       'ADD COLUMN is_active TINYINT(1) DEFAULT 1'
     ];
     for (const c of prodAlters) { try { await pool.query(`ALTER TABLE products ${c}`); } catch {} }
@@ -633,9 +600,10 @@ app.get('/api/health', async (_req, res) => {
 app.get('/api/products/:id/reviews', wrap(async (req, res) => {
   const pid = asId(req.params.id);
   if (!pid) return res.json([]);
+  // Hard cap: never send more than 50 reviews per product (the shop page shows far fewer)
   const [rows] = await pool.query(
     `SELECT id, product_id, customer_name, rating, comment, created_at
-     FROM reviews WHERE product_id = ? AND is_approved = 1 ORDER BY created_at DESC`, [pid]);
+     FROM reviews WHERE product_id = ? AND is_approved = 1 ORDER BY created_at DESC LIMIT 50`, [pid]);
   res.json(rows);
 }));
 
@@ -810,6 +778,7 @@ app.delete('/api/auth/me', authLimiter, auth, async (req, res, next) => {
     conn = await pool.getConnection();
     await conn.beginTransaction();
     await conn.execute('DELETE FROM carts WHERE user_id=?', [req.user.id]);
+    await conn.execute('DELETE FROM wishlists WHERE user_id=?', [req.user.id]);
     await conn.execute('DELETE FROM order_items WHERE order_id IN (SELECT id FROM orders WHERE customer_id=?)', [req.user.id]);
     await conn.execute('DELETE FROM orders WHERE customer_id=?', [req.user.id]);
     const [r] = await conn.execute('DELETE FROM customers WHERE id=?', [req.user.id]);
@@ -897,19 +866,18 @@ app.post('/api/auth/send-phone-otp', otpSendLimiter, auth, wrap(async (req, res)
   const otp = generateOTP();
   await storeOtp(pool, phone, otp);
 
-   try {
-     const sent = await sendSms(phone, `Your Urban Cart OTP is ${otp}. It expires in 5 minutes.`);
-     if (!sent && IS_PROD) {
-       await pool.execute('DELETE FROM phone_otps WHERE phone=?', [phone]);
-       return res.status(503).json({ error: 'SMS service is not configured.' });
-     }
-     return res.json({ ok: true, message: 'OTP sent', ...(!IS_PROD ? { debug_otp: otp } : {}) });
-   } catch (e) {
-     console.error('[SMS] send failed:', e.message);
-     await pool.execute('DELETE FROM phone_otps WHERE phone=?', [phone]);
-     return res.status(502).json({ error: 'Could not send SMS. Please try again.' });
-   }
-  res.json({ ok: true, message: 'OTP sent' });
+  try {
+    const sent = await sendSms(phone, `Your Urban Cart OTP is ${otp}. It expires in 5 minutes.`);
+    if (!sent && IS_PROD) {
+      await pool.execute('DELETE FROM phone_otps WHERE phone=?', [phone]);
+      return res.status(503).json({ error: 'SMS service is not configured.' });
+    }
+    return res.json({ ok: true, message: 'OTP sent', ...(!IS_PROD ? { debug_otp: otp } : {}) });
+  } catch (e) {
+    console.error('[SMS] send failed:', e.message);
+    await pool.execute('DELETE FROM phone_otps WHERE phone=?', [phone]);
+    return res.status(502).json({ error: 'Could not send SMS. Please try again.' });
+  }
 }));
 
 app.post('/api/auth/verify-phone-otp', otpVerifyLimiter, auth, wrap(async (req, res) => {
@@ -953,8 +921,8 @@ app.post('/api/cart', auth, wrap(async (req, res) => {
 app.patch('/api/cart/:productId', auth, wrap(async (req, res) => {
   const productId = asId(req.params.productId);
   const quantity = Number(req.body.quantity);
-  const selected_size = cleanText(req.body.selectedSize || req.body.selected_size, 50);
-  const selected_color = cleanText(req.body.selectedColor || req.body.selected_color, 50);
+  const selected_size = cleanText(req.body.selectedSize || req.body.selected_size || req.query.selected_size, 50);
+  const selected_color = cleanText(req.body.selectedColor || req.body.selected_color || req.query.selected_color, 50);
   if (!productId) return res.status(400).json({ error: 'Invalid product.' });
   if (!Number.isInteger(quantity) || quantity < 0) return res.status(400).json({ error: 'Invalid quantity.' });
   if (quantity === 0) {
@@ -980,14 +948,52 @@ app.delete('/api/cart', auth, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* ================= WISHLIST / SAVED ITEMS (NEW - this is what makes likes stick) ================= */
+const wishlistIds = async userId => {
+  const [rows] = await pool.execute('SELECT product_id FROM wishlists WHERE user_id=? ORDER BY created_at DESC', [userId]);
+  return rows.map(r => r.product_id);
+};
+
+app.get('/api/wishlist/mine', auth, wrap(async (req, res) => {
+  res.json(await wishlistIds(req.user.id));
+}));
+
+// One-off merge used right after sign-in: hearts a guest tapped before logging in are kept.
+app.post('/api/wishlist/merge', auth, wrap(async (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(asId).filter(Boolean))].slice(0, 200);
+  if (ids.length) {
+    const [valid] = await pool.query('SELECT id FROM products WHERE id IN (?)', [ids]);
+    if (valid.length) {
+      await pool.query('INSERT IGNORE INTO wishlists (user_id, product_id) VALUES ?', [valid.map(v => [req.user.id, v.id])]);
+    }
+  }
+  res.json(await wishlistIds(req.user.id));
+}));
+
+app.put('/api/wishlist/:productId', auth, wrap(async (req, res) => {
+  const pid = asId(req.params.productId);
+  if (!pid) return res.status(400).json({ error: 'Invalid product.' });
+  const [prod] = await pool.execute('SELECT id FROM products WHERE id=?', [pid]);
+  if (!prod.length) return res.status(404).json({ error: 'Product not found.' });
+  await pool.execute('INSERT IGNORE INTO wishlists (user_id, product_id) VALUES (?,?)', [req.user.id, pid]);
+  res.json({ ok: true, product_id: pid, saved: true });
+}));
+
+app.delete('/api/wishlist/:productId', auth, wrap(async (req, res) => {
+  const pid = asId(req.params.productId);
+  if (!pid) return res.status(400).json({ error: 'Invalid product.' });
+  await pool.execute('DELETE FROM wishlists WHERE user_id=? AND product_id=?', [req.user.id, pid]);
+  res.json({ ok: true, product_id: pid, saved: false });
+}));
+
 // ===== LEPHALALE DELIVERY ONLY =====
-   function getLephalaleDeliveryFee(province, postalCode, subtotal) {
-     const p = (province || '').toUpperCase().trim();
-     const pc = String(postalCode || '').trim();
-     const isLephalale = p === 'LIMPOPO' && ['0555', '0556', '0557'].includes(pc);
-     if (!isLephalale) return null;
-     return subtotal >= 1000 ? 0 : 60;
-   }
+function getLephalaleDeliveryFee(province, postalCode, subtotal) {
+  const p = (province || '').toUpperCase().trim();
+  const pc = String(postalCode || '').trim();
+  const isLephalale = p === 'LIMPOPO' && ['0555', '0556', '0557'].includes(pc);
+  if (!isLephalale) return null;
+  return subtotal >= 1000 ? 0 : 60;
+}
 
 /* ================= ORDERS ================= */
 app.post('/api/orders', orderLimiter, auth, async (req, res, next) => {
@@ -1250,10 +1256,12 @@ app.post('/api/admin/products', wrap(async (req, res) => {
   const d = await parseProductBody(req.body);
   const { active = 1, is_active = true } = req.body || {};
   const [r] = await pool.execute(
-  'INSERT INTO products(name,description,price,sale_price,colors,sizes,on_sale,is_bestseller,stock,category_id,active,is_active,image_url,unit,unit_value) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-  [d.name, d.description, d.price, d.sale, d.colors, d.sizes, d.on_sale, d.is_bestseller, d.stock, d.catId, active ? 1 : 0, is_active ? 1 : 0, d.image_url, d.unit, d.unit_value]);
-  const [rows] = await pool.query('SELECT p.id,p.name,p.description,p.unit,p.unit_value,p.price,p.sale_price,p.colors,p.sizes,p.on_sale,p.is_bestseller,p.stock,p.image_url,p.active,p.is_active,c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=?', [r.insertId]);
-  res.status(201).json(rows[0]);
+  'INSERT INTO products(name,description,price,sale_price,colors,sizes,on_sale,is_bestseller,stock,category_id,active,is_active,image_url,images,unit,unit_value) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  [d.name, d.description, d.price, d.sale, d.colors, d.sizes, d.on_sale, d.is_bestseller, d.stock, d.catId, active ? 1 : 0, is_active ? 1 : 0, d.image_url, d.images ? JSON.stringify(d.images) : null, d.unit, d.unit_value]);
+  const [rows] = await pool.query('SELECT p.id,p.name,p.description,p.unit,p.unit_value,p.price,p.sale_price,p.colors,p.sizes,p.on_sale,p.is_bestseller,p.stock,p.image_url,p.images,p.active,p.is_active,c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=?', [r.insertId]);
+  const row = rows[0];
+  try { row.images = typeof row.images === 'string' ? JSON.parse(row.images) : (Array.isArray(row.images) ? row.images : []); } catch { row.images = []; }
+  res.status(201).json(row);
 }));
 
 app.put('/api/admin/products/:id', wrap(async (req, res) => {
@@ -1267,7 +1275,9 @@ app.put('/api/admin/products/:id', wrap(async (req, res) => {
   [d.name, d.description, d.price, d.sale, d.colors, d.sizes, d.on_sale, d.is_bestseller, d.image_url, d.images ? JSON.stringify(d.images) : null, d.stock, d.catId, active ? 1 : 0, is_active ? 1 : 0, d.unit, d.unit_value, id]);
   if (!r.affectedRows) return res.status(404).json({ error: 'Product not found.' });
   const [rows] = await pool.query('SELECT p.id,p.name,p.description,p.unit,p.unit_value,p.price,p.sale_price,p.colors,p.sizes,p.on_sale,p.is_bestseller,p.image_url,p.images,p.stock,p.active,p.is_active,c.name AS category FROM products p LEFT JOIN categories c ON c.id=p.category_id WHERE p.id=?', [id]);
-  res.json(rows[0]);
+  const row = rows[0];
+  try { row.images = typeof row.images === 'string' ? JSON.parse(row.images) : (Array.isArray(row.images) ? row.images : []); } catch { row.images = []; }
+  res.json(row);
 }));
 
 app.delete('/api/admin/products/:id', wrap(async (req, res) => {
@@ -1389,8 +1399,6 @@ app.get('/api/admin/orders/:id/delivery-pdf', wrap(async (req, res) => {
   res.send(buffer);
 }));
 
-// NOTE: the old /api/admin/test-email route was removed on purpose.
-
 /* ================= PAYFAST CHECKOUT ================= */
 function pfEncode(v) {
   return encodeURIComponent(String(v).trim())
@@ -1429,9 +1437,9 @@ app.post('/api/payfast/checkout', auth, wrap(async (req, res) => {
   if (!rows.length) return res.status(404).json({ error: 'Order not found.' });
   const order = rows[0];
   if (order.status !== 'pending') return res.status(409).json({ error: 'This order is no longer pending.' });
-const merchantId = String(process.env.PAYFAST_MERCHANT_ID || '').trim();
-const merchantKey = String(process.env.PAYFAST_MERCHANT_KEY || '').trim();
-const passphrase = String(process.env.PAYFAST_PASSPHRASE || '').trim();
+  const merchantId = String(process.env.PAYFAST_MERCHANT_ID || '').trim();
+  const merchantKey = String(process.env.PAYFAST_MERCHANT_KEY || '').trim();
+  const passphrase = String(process.env.PAYFAST_PASSPHRASE || '').trim();
   if (!merchantId || !merchantKey) return res.status(503).json({ error: 'PayFast is not configured yet.' });
   const apiUrl = (process.env.API_URL || 'https://urban-cart-ecommerce.onrender.com').replace(/\/$/, '');
   const fullName = order.full_name || order.customer_name || 'Customer';
@@ -1449,9 +1457,7 @@ const passphrase = String(process.env.PAYFAST_PASSPHRASE || '').trim();
     item_name: `Urban Cart Order #${order.id}`.slice(0, 100),
     item_description: `Delivery to ${order.delivery_address || ''}, ${order.province || ''}`.slice(0, 255)
   };
-  
-  console.log('PF CHECKOUT', { sandbox: process.env.PAYFAST_SANDBOX, merchant_id: merchantId, amount: pfData.amount, notify_url: pfData.notify_url, return_url: pfData.return_url });
-  
+
   pfData.signature = generateSignature(pfData, passphrase);
   res.json({
     action: process.env.PAYFAST_SANDBOX === 'true' ? 'https://sandbox.payfast.co.za/eng/process' : 'https://www.payfast.co.za/eng/process',
