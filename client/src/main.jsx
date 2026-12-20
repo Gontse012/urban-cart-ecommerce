@@ -1994,7 +1994,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         onPick={pickSearchResult} mobileOpen={searchOpen} onMobileClose={()=>setSearchOpen(false)} />
       <button className="circle-btn mobile-search-btn" onClick={()=>setSearchOpen(true)} aria-label="Search" title="Search"><Search size={16}/></button>
       <button className="circle-btn" onClick={()=>setAccountOpen(true)} aria-label="Account" title="Account"><UserRound size={16}/></button>
-      <button className="bag-pill" onClick={openCart} aria-label={`Open bag, ${count} items`}><ShoppingBag size={14}/> <span className="bag-word">BAG</span> <b key={count} className="bump">{count}</b></button>
+      <button className="bag-pill" onClick={openCart} aria-label={`Open bag, ${count} items`}><ShoppingBag size={14}/> <span className="bag-word"></span> <b key={count} className="bump">{count}</b></button>
     </div>
   </header>
   <main>
