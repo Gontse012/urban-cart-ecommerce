@@ -1987,7 +1987,6 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <a href="/?view=index" onClick={e=>{e.preventDefault(); openSaved();}}><Heart size={20} className="nav-ico"/> SAVED <b className="nav-count">{savedCount}</b></a>
         {hasOrders && <a href="/?view=track" onClick={e=>{e.preventDefault(); openTrack();}}><Truck size={20} className="nav-ico"/> TRACK ORDER</a>}
         <a href="#story" onClick={()=>setMenuOpen(false)}><FileText size={20} className="nav-ico"/> MANIFESTO</a>
-        <a href="#" onClick={e=>{e.preventDefault(); setMenuOpen(false); openCart();}}><ShoppingBag size={20} className="nav-ico"/> BAG <b className="nav-count">{count}</b></a>
       </nav>
     </div>
     <div className="header-right">
@@ -2293,12 +2292,6 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             <p className="hero-sub">Thirty things worth keeping. Curated in Ellisras and delivered to your door in Lephalale.</p>
             <div className="hero-actions">
               <a href="/?view=index" onClick={e=>{e.preventDefault(); handleViewEverything();}} className="btn-black magnetic">SHOP THE INDEX <ArrowUpRight size={16}/></a>
-              <a href="#story" className="btn-glass">OUR STORY</a>
-            </div>
-            <div className="hero-stats">
-              <div><b><CountUp to={Math.max(products.length,30)}/>+</b><span>CURATED PIECES</span></div>
-              <div><b>1–2</b><span>DAY DELIVERY</span></div>
-              <div><b><CountUp to={5}/></b><span>DAY RETURNS</span></div>
             </div>
           </div>
           <div className="hero-cards">
@@ -2306,17 +2299,12 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               <video autoPlay muted loop playsInline poster="https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1200&q=85" style={{width:"100%",height:"100%",objectFit:"cover"}}>
                 <source src="https://videos.pexels.com/video-files/18069234/18069234-uhd_1440_1440_24fps.mp4" type="video/mp4"/>
               </video>
-              <div className="float-chip c1"><Truck size={14}/> FREE DELIVERY OVER R1,000</div>
               <div className="float-chip c2"><ShieldCheck size={14}/> SECURE PAYFAST</div>
               <button type="button" className="spin-badge" onClick={handleViewEverything} aria-label="Shop the index">
                 <svg viewBox="0 0 120 120" aria-hidden="true"><defs><path id="spinPath" d="M60,60 m-44,0 a44,44 0 1,1 88,0 a44,44 0 1,1 -88,0"/></defs><text><textPath href="#spinPath">SHOP THE INDEX • SHOP THE INDEX • </textPath></text></svg>
                 <ArrowUpRight size={22}/>
               </button>
               <div className="card-overlay"><span>THE NEW STANDARD</span><strong>Little things.<br/>Big difference.</strong></div>
-            </div>
-            <div className="hero-small-cards">
-              <div className="mini-card"><PackageCheck size={18}/><strong>CURATED</strong><small>Not everything. Just the good stuff.</small></div>
-              <div className="mini-card dark"><Truck size={18}/><strong>DELIVERED</strong><small>Tracked across Lephalale. No surprises.</small></div>
             </div>
           </div>
           <a className="scroll-cue" href="#shop" aria-label="Scroll to the shop"><span/>SCROLL</a>
