@@ -730,6 +730,7 @@ function App(){
  const scrollMemo = useRef(0);
  const productsRef = useRef([]);
  const selectedIdRef = useRef(null);
+ const stagedRef = useRef(false); 
  
  const urlApplied = useRef(false);
  useCraftEffects();
@@ -1171,7 +1172,7 @@ useEffect(()=>{
 },[selectedProduct?.id, activeTab, showAll]);
 
 // Close a modal/drawer = focus goes back to the button that opened it
-const lastFocus=useRef(null), stagedRef=useRef(false);
+const lastFocus=useRef(null);
 useEffect(()=>{
   const on=e=>{ if(!stagedRef.current) lastFocus.current=e.target; };
   document.addEventListener('focusin',on);
