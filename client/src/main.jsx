@@ -661,11 +661,56 @@ function useCraftEffects(){
   },[]);
 }
 
+// === FOCUS ENGINE ===
+const [focusReq,setFocusReq]=useState(null);
+// scrollSel = what to bring into view, focusSel = what to focus (null = don't focus)
+const requestFocus=(scrollSel, focusSel=scrollSel, block='start')=>setFocusReq({scrollSel,focusSel,block,n:Date.now()});
+
+useEffect(()=>{
+  if(!focusReq) return;
+  const raf=requestAnimationFrame(()=>{ // wait for React to paint the new content
+    document.querySelector(focusReq.scrollSel)?.scrollIntoView({behavior: prefersReduced()?'auto':'smooth', block: focusReq.block});
+    if(focusReq.focusSel) document.querySelector(focusReq.focusSel)?.focus?.({preventScroll:true});
+  });
+  return ()=>cancelAnimationFrame(raf);
+},[focusReq]);
+
+// Errors scroll themselves into view, so nobody presses PAY and sees nothing happen
+const setCheckoutError=(m)=>{ _setCheckoutError(m); if(m) requestFocus('#checkout-error',null,'center'); };
+const setVariantError=(m)=>{ _setVariantError(m); if(m) requestFocus(/size/i.test(m)?'#size-picker':'#colour-picker',null,'center'); };
+
+// Admin: switching tabs always starts at the top of the modal
+useEffect(()=>{
+  if(!adminOpen) return;
+  const m=document.querySelector('.wide-modal');
+  [m, m?.parentElement].forEach(el=>el?.scrollTo?.({top:0}));
+},[adminTab, adminOpen]);
+
+// New page = focus moves to the content (keyboard + screen readers), but never steals focus from a field being typed in
+const firstNav=useRef(true);
+useEffect(()=>{
+  if(firstNav.current){ firstNav.current=false; return; }
+  const a=document.activeElement;
+  if(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  document.querySelector('main')?.focus({preventScroll:true});
+},[selectedProduct?.id, activeTab, showAll]);
+
+// Close a modal/drawer = focus goes back to the button that opened it
+const lastFocus=useRef(null), stagedRef=useRef(false);
+useEffect(()=>{
+  const on=e=>{ if(!stagedRef.current) lastFocus.current=e.target; };
+  document.addEventListener('focusin',on);
+  return ()=>document.removeEventListener('focusin',on);
+},[]);
+useEffect(()=>{
+  if(!staged && lastFocus.current && document.contains(lastFocus.current)) lastFocus.current.focus?.({preventScroll:true});
+},[staged]);
+
 function App(){
  const [products,setProducts]=useState([]),[category,setCategory]=useState('All'),[search,setSearch]=useState(''),[cart,setCart]=useState([]),[cartOpen,setCartOpen]=useState(false),[checkoutOpen,setCheckoutOpen]=useState(false),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[menuOpen,setMenuOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[authMode,setAuthMode]=useState('login'),[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('uc_user')||'null')),[orders,setOrders]=useState([]),[adminOpen,setAdminOpen]=useState(false),[adminOrders,setAdminOrders]=useState([]),[adminUsers,setAdminUsers]=useState([]),[busy,setBusy]=useState(false),[selectedProduct,setSelectedProduct]=useState(null),[showAll,setShowAll]=useState(false);
  const [activeTab,setActiveTab]=useState('shop');
  const [searchOpen,setSearchOpen]=useState(false);
- const [checkoutError,setCheckoutError]=useState('');
+ const [checkoutError,_setCheckoutError]=useState('');
  const [trackingOrders,setTrackingOrders]=useState([]);
  const [editingOrder,setEditingOrder]=useState(null);
  const [cancelModal,setCancelModal]=useState(null);
@@ -715,7 +760,7 @@ function App(){
  const [reviewMsg, setReviewMsg] = useState('');
  const [adminReviews, setAdminReviews] = useState([]);
  const [selectedColor, setSelectedColor] = useState('');
- const [variantError, setVariantError] = useState('');
+ const [variantError, _setVariantError] = useState('');
  const [deletePw, setDeletePw] = useState('');
  const [cookieConsent, setCookieConsent] = useState(() => localStorage.getItem('uc_cookie_consent') === 'yes');
 
@@ -1133,6 +1178,7 @@ useEffect(()=>{
 
  // Stage the focus: when a modal or drawer is open, the page behind steps back
  const staged = cartOpen || checkoutOpen || accountOpen || adminOpen || showTerms || forgotOpen || resetOpen || lightboxIdx!==null;
+ stagedRef.current = staged;
 
  const analytics = useMemo(()=>{
    const todayStr = new Date().toISOString().slice(0,10);
@@ -1269,14 +1315,21 @@ async function changeQty(id, d, size='', color=''){
 
 async function changeSize(id, newSize, color='', oldSize=''){
   const prev = cart.find(x=>x.id===id && (x.selectedSize||'')===(oldSize||'') && (x.selectedColor||'')===(color||''));
-  if(!prev) return;
-  // If new size already exists, merge — don't create a duplicate line
+  if(!prev || (newSize||'')===(oldSize||'')) return;
+
+  const existing = cart.find(x=>x.id===id && (x.selectedSize||'')===(newSize||'') && (x.selectedColor||'')===(color||''));
+
   setCart(old=>{
     const without = old.filter(x=>!(x.id===id && (x.selectedSize||'')===(oldSize||'') && (x.selectedColor||'')===(color||'')));
-    const existing = without.find(x=>x.id===id && (x.selectedSize||'')===(newSize||'') && (x.selectedColor||'')===(color||''));
-    if(existing) return without.map(x=>x===existing ? {...x, quantity: x.quantity + prev.quantity} : x);
-    return [...without, {...prev, selectedSize: newSize, selected_size: newSize}];
+    const match = without.find(x=>x.id===id && (x.selectedSize||'')===(newSize||'') && (x.selectedColor||'')===(color||''));
+    if(match) return without.map(x=>x===match ? {...x, quantity: Math.min(x.quantity + prev.quantity, 99)} : x);
+    return [...without, {...prev, selectedSize:newSize, selected_size:newSize, size:newSize}];
   });
+
+  if(existing){
+    setNotice(`${prev.name} in size ${newSize} was already in your bag, so the quantities were combined.`);
+  }
+
   if(user){
     try{
       const qOld = `?selected_size=${encodeURIComponent(oldSize||'')}&selected_color=${encodeURIComponent(color||'')}`;
@@ -1701,11 +1754,13 @@ async function placeOrder(e) {
 
   async function saveEdit(e){
     e.preventDefault();
+    const id = editingId; 
     try{
       const payload={...prodForm, colors: prodForm.has_colors ? prodForm.colors : '', sizes: prodForm.has_sizes ? prodForm.sizes : '', images: prodForm.images.filter(Boolean).slice(0,4), price:Number(prodForm.price), sale_price: prodForm.sale_price?Number(prodForm.sale_price):null, stock:Number(prodForm.stock), on_sale: Boolean(prodForm.on_sale), is_active: Boolean(prodForm.is_active)};
       const p = await api(`/admin/products/${editingId}`,{method:'PUT', body:JSON.stringify(payload)});
       setProducts(old=>old.map(x=>x.id===editingId? p : x));
       setEditingId(null); setProdForm({name:'',category:'Tech',price:'',sale_price:'',is_bestseller:0,on_sale:false,stock:'',description:'',image_url:'',images:['','','',''],is_active:true,unit:'none',unit_value:'',colors:'',sizes:'',has_colors:false,has_sizes:false}); setNotice('Product updated');
+      requestFocus(`#pf-row-${id}`, null, 'center'); 
     }catch(err){setNotice(err.message)}
   }
 
@@ -1732,6 +1787,7 @@ async function placeOrder(e) {
       is_active: p.is_active ?? true
     });
     setAdminTab('products');
+    requestFocus('#pf-form', '#pf-name');
   }
 
   // Hold to confirm - no confirm() popup
@@ -1993,6 +2049,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <a href="/?view=index" onClick={e=>{e.preventDefault(); openSaved();}}><Heart size={20} className="nav-ico"/> SAVED <b className="nav-count">{savedCount}</b></a>
         {hasOrders && <a href="/?view=track" onClick={e=>{e.preventDefault(); openTrack();}}><Truck size={20} className="nav-ico"/> TRACK ORDER</a>}
         <a href="#story" onClick={()=>setMenuOpen(false)}><FileText size={20} className="nav-ico"/> MANIFESTO</a>
+        <a href="#" onClick={e=>{e.preventDefault(); setMenuOpen(false); openCart();}}><ShoppingBag size={20} className="nav-ico"/> BAG <b className="nav-count">{count}</b></a>
       </nav>
     </div>
     <div className="header-right">
@@ -2003,7 +2060,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       <button className="bag-pill" onClick={openCart} aria-label={`Open bag, ${count} items`}><ShoppingBag size={14}/> <span className="bag-word">BAG</span> <b key={count} className="bump">{count}</b></button>
     </div>
   </header>
-  <main>
+  <main tabIndex={-1} style={{outline:'none'}}>
     {activeTab==='track' ? (
       <section className="shop">
         <BackBar onBack={()=>goBack(handleHome)} crumbs={[{label:'HOME', onClick:handleHome},{label:'MY ORDERS'}]}/>
@@ -2068,7 +2125,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             <span style={{fontSize:11}}>ZAR • VAT INCL. {selectedProduct.on_sale && <span style={{background:'#F59E0B', color:'#fff', padding:'2px 8px', marginLeft:6, borderRadius:999}}>SAVE {fmt(Number(selectedProduct.price) - Number(effectivePrice(selectedProduct)))}</span>}</span>
           </div>
             {selectedProduct.unit === 'size' && (
-              <div style={{margin:'16px 0'}}>
+              <div id="size-picker" style={{margin:'16px 0'}}>
                 <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
                   <label style={{fontSize:11,fontWeight:700,letterSpacing:1}}>SELECT SIZE *</label>
                   {selectedSize && <span style={{fontSize:11,fontWeight:700,background:'#121212',color:'#fff',padding:'2px 10px',borderRadius:999}}>SELECTED: {selectedSize}</span>}
@@ -2089,7 +2146,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             )}
 
           {selectedProduct.colors && (
-            <div style={{margin:'16px 0'}}>
+            <div id="colour-picker" style={{margin:'16px 0'}}>
               <div style={{display:'flex',justifyContent:'space-between',marginBottom:8}}>
                 <label style={{fontSize:11,fontWeight:700,letterSpacing:1}}>SELECT COLOUR *</label>
                 {selectedColor && <span style={{fontSize:11,fontWeight:700,background:'#121212',color:'#fff',padding:'2px 10px',borderRadius:999}}>SELECTED: {selectedColor}</span>}
@@ -2436,7 +2493,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         </div>
       )}
       {checkoutError && (
-          <div style={{background:'#FEE2E2', color:'#991B1B', padding:'12px', borderRadius:'10px', fontSize:'13px', fontWeight:700, marginBottom:'12px'}}>
+          <div id="checkout-error" style={{background:'#FEE2E2', color:'#991B1B', padding:'12px', borderRadius:'10px', fontSize:'13px', fontWeight:700, marginBottom:'12px'}}>
             ⚠ {checkoutError}
           </div>
         )}
@@ -2677,8 +2734,8 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         </div>
         {authError && <div className="auth-error">{authError}</div>}
         <form onSubmit={submitAuth} className="auth-form">
-          {authMode==='register'&&<input required placeholder="Full name" autoComplete="name" value={authForm.name} onChange={e=>setAuthForm(f=>({...f,name:e.target.value}))}/>}
-          <input required type="email" placeholder="Email" autoComplete="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))}/>
+          {authMode==='register'&&<input autoFocus required placeholder="Full name" autoComplete="name" value={authForm.name} onChange={e=>setAuthForm(f=>({...f,name:e.target.value}))}/>}
+          <input autoFocus={authMode==='login'} required type="email" placeholder="Email" autoComplete="email" value={authForm.email} onChange={e=>setAuthForm(f=>({...f,email:e.target.value}))}/>
           <input required type="password" placeholder="Password" autoComplete={authMode==='login'?'current-password':'new-password'} minLength={authMode==='register'?8:undefined} value={authForm.password} onChange={e=>setAuthForm(f=>({...f,password:e.target.value}))}/>
           {authMode==='register' && authForm.password && <small className={`field-hint ${authForm.password.length>=8?'ok':'bad'}`} style={{alignSelf:'flex-start', fontSize:11, fontWeight:700, color: authForm.password.length>=8?'#166534':'#B45309'}}>{authForm.password.length>=8 ? '✓ Strong enough' : `${8-authForm.password.length} more character${8-authForm.password.length>1?'s':''} needed`}</small>}
           {authMode==='login' && (
@@ -2726,6 +2783,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <input
           type="email"
           required
+          autoFocus
           value={forgotEmail}
           onChange={e=>setForgotEmail(e.target.value)}
           placeholder="your@email.com"
@@ -2751,6 +2809,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <input
           type="password"
           required
+          autoFocus
           minLength={8}
           autoComplete="new-password"
           value={resetPassword}
@@ -2915,7 +2974,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               </div>
             ))}
           </div>
-          {editingOrder && (<div className="overlay" style={{zIndex:10001}} onMouseDown={e=>{if(e.target===e.currentTarget)setEditingOrder(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2>UPDATE ORDER #{editingOrder.id}</h2><button onClick={()=>setEditingOrder(null)} aria-label="Close"><X size={16}/></button></div><div style={{display:'flex', flexDirection:'column', gap:10, marginTop:12}}><label style={{fontSize:11, fontWeight:700}}>Delivery Status (human label)</label><select value={editData.delivery_status} onChange={e=>setEditData({...editData, delivery_status:e.target.value})} style={{height:42, border:'2px solid #121212'}}><option>Order Placed</option><option>Processing</option><option>Packed</option><option>Shipped</option><option>Out for Delivery</option><option>Delivered</option><option>Delayed</option></select><p style={{fontSize:10, background:'#fef3c7', padding:6, border:'1px solid #121212'}}>Will be mapped to: <b>{toSafeStatus(STATUS_MAP[editData.delivery_status]||editData.delivery_status)}</b> for DB</p><label style={{fontSize:11, fontWeight:700}}>Current Location</label><input value={editData.current_location} onChange={e=>setEditData({...editData, current_location:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>ETA</label><input value={editData.eta} onChange={e=>setEditData({...editData, eta:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>Note to Customer</label><textarea value={editData.tracking_note} onChange={e=>setEditData({...editData, tracking_note:e.target.value})} style={{height:80, border:'2px solid #121212', padding:12}}/><button className={`btn-black full${busy?' btn-progress':''}`} onClick={saveTrackingUpdate} disabled={busy}><span className="btn-label">{busy?'SAVING...':'SAVE UPDATE'}</span></button><button className="btn-ghost full" onClick={()=>setEditingOrder(null)}>CANCEL</button></div></section></div>)}
+          {editingOrder && (<div className="overlay" style={{zIndex:10001}} onMouseDown={e=>{if(e.target===e.currentTarget)setEditingOrder(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2>UPDATE ORDER #{editingOrder.id}</h2><button onClick={()=>setEditingOrder(null)} aria-label="Close"><X size={16}/></button></div><div style={{display:'flex', flexDirection:'column', gap:10, marginTop:12}}><label style={{fontSize:11, fontWeight:700}}>Delivery Status (human label)</label><select autoFocus value={editData.delivery_status} onChange={e=>setEditData({...editData, delivery_status:e.target.value})} style={{height:42, border:'2px solid #121212'}}><option>Order Placed</option><option>Processing</option><option>Packed</option><option>Shipped</option><option>Out for Delivery</option><option>Delivered</option><option>Delayed</option></select><p style={{fontSize:10, background:'#fef3c7', padding:6, border:'1px solid #121212'}}>Will be mapped to: <b>{toSafeStatus(STATUS_MAP[editData.delivery_status]||editData.delivery_status)}</b> for DB</p><label style={{fontSize:11, fontWeight:700}}>Current Location</label><input value={editData.current_location} onChange={e=>setEditData({...editData, current_location:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>ETA</label><input value={editData.eta} onChange={e=>setEditData({...editData, eta:e.target.value})} style={{height:42, border:'2px solid #121212', padding:'0 12px'}}/><label style={{fontSize:11, fontWeight:700}}>Note to Customer</label><textarea value={editData.tracking_note} onChange={e=>setEditData({...editData, tracking_note:e.target.value})} style={{height:80, border:'2px solid #121212', padding:12}}/><button className={`btn-black full${busy?' btn-progress':''}`} onClick={saveTrackingUpdate} disabled={busy}><span className="btn-label">{busy?'SAVING...':'SAVE UPDATE'}</span></button><button className="btn-ghost full" onClick={()=>setEditingOrder(null)}>CANCEL</button></div></section></div>)}
           {cancelModal && (<div className="overlay" style={{zIndex:10002}} onMouseDown={e=>{if(e.target===e.currentTarget)setCancelModal(null)}}><section className="modal" onClick={e=>e.stopPropagation()} style={{maxWidth:500}}><div className="drawer-head"><h2><AlertTriangle size={16} style={{display:'inline'}}/> CANCEL ORDER #{cancelModal}</h2><button onClick={()=>setCancelModal(null)} aria-label="Close"><X size={16}/></button></div><select value={cancelReason} onChange={e=>setCancelReason(e.target.value)} style={{height:42, border:'2px solid #121212', padding:'0 12px', width:'100%'}}><option value="">-- Select reason --</option><option value="Out of stock">Out of stock</option><option value="Customer requested cancellation">Customer requested cancellation</option><option value="Wrong address / unable to deliver">Wrong address / unable to deliver</option><option value="Suspicious / fraud payment">Suspicious / fraud payment</option><option value="Courier cannot reach area">Courier cannot reach area</option><option value="Damaged in warehouse">Damaged in warehouse</option></select><textarea value={cancelReason} onChange={e=>setCancelReason(e.target.value)} placeholder="Detailed reason..." style={{height:100, border:'2px solid #121212', padding:12, width:'100%', marginTop:10}}/><button className="btn-black full" style={{background:'#ff3b30', marginTop:10}} onClick={confirmCancel} disabled={busy}>CONFIRM CANCEL</button><button className="btn-ghost full" style={{marginTop:8}} onClick={()=>{setCancelModal(null); setCancelReason('');}}>KEEP ORDER</button></section></div>)}
         </div>
       )}
@@ -2988,6 +3047,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           <h3 style={{ margin: '0 0 12px' }}>Categories</h3>
           <div style={{ display: 'flex', gap: 8, flexWrap:'wrap' }}>
             <input
+              id="cat-input"
               value={catName}
               onChange={e => setCatName(e.target.value)}
               placeholder="New category name, e.g. Earrings"
@@ -3019,7 +3079,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
             {categories.map(c => (
               <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#FFFCF8', border: '1px solid #E5D5B7', padding: '8px 10px', borderRadius: 20 }}>
                 <span>{c.name}</span>
-                <button onClick={() => { setEditingCatId(c.id); setCatName(c.name); }}>Edit</button>
+                <button onClick={() => { setEditingCatId(c.id); setCatName(c.name); requestFocus('#cat-input','#cat-input','center');}}>Edit</button>
                 <button onClick={async () => {
                   if (!confirm(`Delete "${c.name}"? Products in it will become Uncategorized.`)) return;
                   try {
@@ -3037,7 +3097,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
 
       {adminTab==='products' && (
         <div className="pf-wrap">
-          <form onSubmit={editingId? saveEdit : createProduct} className="pf">
+          <form id="pf-form" onSubmit={editingId? saveEdit : createProduct} className="pf">
             <div className="pf-head">
               <h3>{editingId? `EDIT PRODUCT #${editingId}` : 'CREATE NEW PRODUCT'}</h3>
               {editingId && <button type="button" className="btn-ghost" onClick={resetProdForm}><X size={13}/> CANCEL EDIT</button>}
@@ -3047,7 +3107,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
               <h4>BASICS</h4>
               <div className="pf-grid">
                 <label className="pf-field pf-full"><span>Product name *</span>
-                  <input required placeholder="e.g. Ceramic desk lamp" value={prodForm.name} onChange={e=>setProdForm(f=>({...f,name:e.target.value}))}/></label>
+                  <input id="pf-name" required placeholder="e.g. Ceramic desk lamp" value={prodForm.name} onChange={e=>setProdForm(f=>({...f,name:e.target.value}))}/></label>
                 <label className="pf-field"><span>Category</span>
                   <select value={prodForm.category} onChange={e=>setProdForm(f=>({...f,category:e.target.value}))}>{categoryOptions.filter(c=>c!=='All').map(c=><option key={c}>{c}</option>)}</select></label>
                 <label className="pf-field"><span>Price (ZAR) *</span>
@@ -3066,7 +3126,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
                 <label className="pf-field"><span>Sale price (ZAR)</span>
                   <input type="number" step="0.01" min="0" inputMode="decimal" placeholder={prodForm.on_sale ? 'Sale price' : 'Turn on sale first'} value={prodForm.sale_price} onChange={e=>setProdForm(f=>({...f,sale_price:e.target.value}))} disabled={!prodForm.on_sale}/></label>
                 <div className="pf-toggle"><Toggle label="Bestseller" checked={!!prodForm.is_bestseller} onChange={v=>setProdForm(f=>({...f, is_bestseller: v ? 1 : 0}))}/><span>⭐ BESTSELLER</span></div>
-                <div className="pf-toggle"><Toggle label="Active" checked={!!prodForm.is_active} onChange={v=>setProdForm(f=>({...f,is_active:v}))}/><span>{prodForm.is_active ? 'ACTIVE · shown in shop' : 'HIDDEN · out of stock'}</span></div>
+                <div className="pf-toggle"><Toggle label="Active" checked={!!prodForm.is_active} onChange={v=>setProdForm(f=>({...f,is_active:v}))}/><span>{prodForm.is_active ? 'ACTIVE' : 'HIDDEN · out of stock'}</span></div>
               </div>
             </section>
 
@@ -3127,7 +3187,7 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
           <h4 className="pf-list-title">ALL PRODUCTS ({products.length})</h4>
           <div className="pf-list">
             {products.map(p=>(
-              <div key={p.id} className="pf-row" style={{opacity: isOutOfStock(p)?0.65:1}}>
+              <div key={p.id} id={`pf-row-${p.id}`} className="pf-row" style={{opacity: isOutOfStock(p)?0.65:1}}>
                 <img src={p.image_url} alt=""/>
                 <div className="pf-info">
                   <b>{p.name} {p.on_sale&&<span className="pf-badge sale">SALE</span>} {isOutOfStock(p)&&<span className="pf-badge out">OUT</span>}</b>
