@@ -1929,6 +1929,10 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
    return adminUsers.filter(u=> `${u.name} ${u.email} ${u.phone||''}`.toLowerCase().includes(userSearch.toLowerCase()));
  },[adminUsers, userSearch]);
 
+ function resetProdForm(){
+   setEditingId(null);
+   setProdForm({name:'',category:'Tech',price:'',sale_price:'',is_bestseller:0,on_sale:false,stock:'',description:'',image_url:'',images:['','','',''],is_active:true,unit:'none',unit_value:'',colors:'',sizes:'',has_colors:false,has_sizes:false});
+ }
  const overlayCalm = cartOpens.current > 3 ? ' calm' : '';
  const shownReviews = reviews.slice(0, Math.min(reviewsShown, REVIEWS_MAX));
  const canMoreReviews = reviews.length > shownReviews.length && shownReviews.length < REVIEWS_MAX;
@@ -2287,41 +2291,19 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       </section>
     ) : (
       <>
-        <section className="hero-grid">
-          <div className="hero-aurora" aria-hidden="true"><i/><i/><i/></div>
+        <section className="hero-grid hero-min">
+          {/* The video sits at the very back; the header glass floats over it */}
+          <video className="hero-video" autoPlay muted loop playsInline preload="metadata" aria-hidden="true" tabIndex={-1} poster="https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1600&q=80">
+            <source src="https://videos.pexels.com/video-files/18069234/18069234-uhd_1440_1440_24fps.mp4" type="video/mp4"/>
+          </video>
+          <div className="hero-shade" aria-hidden="true"/>
           <div className="hero-manifesto">
-            <span className="eyebrow">NEW SEASON • EVERYDAY ELEVATED</span>
             <h1 className="reveal-h1" aria-label="Find your kind of good."><span className="mask"><span>FIND</span></span><span className="mask"><span>YOUR</span></span><span className="mask"><span>KIND</span></span><span className="mask"><em>OF GOOD.</em></span></h1>
-            <p className="hero-sub">Thirty things worth keeping. Curated in Ellisras and delivered to your door in Lephalale.</p>
+            <p className="hero-sub">Thirty things worth keeping. Curated in Ellisras, delivered in Lephalale.</p>
             <div className="hero-actions">
               <a href="/?view=index" onClick={e=>{e.preventDefault(); handleViewEverything();}} className="btn-black magnetic">SHOP THE INDEX <ArrowUpRight size={16}/></a>
-              <a href="#story" className="btn-glass">OUR STORY</a>
-            </div>
-            <div className="hero-stats">
-              <div><b><CountUp to={Math.max(products.length,30)}/>+</b><span>CURATED PIECES</span></div>
-              <div><b>1–2</b><span>DAY DELIVERY</span></div>
-              <div><b><CountUp to={5}/></b><span>DAY RETURNS</span></div>
             </div>
           </div>
-          <div className="hero-cards">
-            <div className="hero-big-card">
-              <video autoPlay muted loop playsInline poster="https://images.unsplash.com/photo-1490312278390-ab64016e0aa9?auto=format&fit=crop&w=1200&q=85" style={{width:"100%",height:"100%",objectFit:"cover"}}>
-                <source src="https://videos.pexels.com/video-files/18069234/18069234-uhd_1440_1440_24fps.mp4" type="video/mp4"/>
-              </video>
-              <div className="float-chip c1"><Truck size={14}/> FREE DELIVERY OVER R1,000</div>
-              <div className="float-chip c2"><ShieldCheck size={14}/> SECURE PAYFAST</div>
-              <button type="button" className="spin-badge" onClick={handleViewEverything} aria-label="Shop the index">
-                <svg viewBox="0 0 120 120" aria-hidden="true"><defs><path id="spinPath" d="M60,60 m-44,0 a44,44 0 1,1 88,0 a44,44 0 1,1 -88,0"/></defs><text><textPath href="#spinPath">SHOP THE INDEX • SHOP THE INDEX • </textPath></text></svg>
-                <ArrowUpRight size={22}/>
-              </button>
-              <div className="card-overlay"><span>THE NEW STANDARD</span><strong>Little things.<br/>Big difference.</strong></div>
-            </div>
-            <div className="hero-small-cards">
-              <div className="mini-card"><PackageCheck size={18}/><strong>CURATED</strong><small>Not everything. Just the good stuff.</small></div>
-              <div className="mini-card dark"><Truck size={18}/><strong>DELIVERED</strong><small>Tracked across Lephalale. No surprises.</small></div>
-            </div>
-          </div>
-          <a className="scroll-cue" href="#shop" aria-label="Scroll to the shop"><span/>SCROLL</a>
         </section>
         <section id="shop" className="shop">
           <div className="shop-head">
@@ -3055,109 +3037,119 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
       )}
 
       {adminTab==='products' && (
-        <div>
-          <form onSubmit={editingId? saveEdit : createProduct} className="auth-form" style={{padding:16, border:'2px solid var(--ink)', background:'#fff'}}>
-            <h3 style={{fontFamily:'Anton', margin:'0 0 8px', fontWeight:400}}>{editingId? `EDIT #${editingId}` : 'CREATE NEW PRODUCT'}</h3>
-            <input required placeholder="Name" value={prodForm.name} onChange={e=>setProdForm(f=>({...f,name:e.target.value}))}/>
-            <div className="trio" style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:8}}>
-              <select value={prodForm.category} onChange={e=>setProdForm(f=>({...f,category:e.target.value}))}>{categoryOptions.filter(c=>c!=='All').map(c=><option key={c}>{c}</option>)}</select>
-              <input required type="number" step="0.01" placeholder="Price ZAR" value={prodForm.price} onChange={e=>setProdForm(f=>({...f,price:e.target.value}))}/>
-              <input required type="number" placeholder="Stock" value={prodForm.stock} onChange={e=>setProdForm(f=>({...f,stock:e.target.value}))}/>
+        <div className="pf-wrap">
+          <form onSubmit={editingId? saveEdit : createProduct} className="pf">
+            <div className="pf-head">
+              <h3>{editingId? `EDIT PRODUCT #${editingId}` : 'CREATE NEW PRODUCT'}</h3>
+              {editingId && <button type="button" className="btn-ghost" onClick={resetProdForm}><X size={13}/> CANCEL EDIT</button>}
             </div>
 
-            <div className="duo" style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:10}}>
-              <label>MEASURED IN
-                <select value={prodForm.unit || 'none'} onChange={e=>setProdForm(f=>({...f, unit:e.target.value}))} style={{width:'100%', padding:10, border:'2px solid #121212'}}>
-                  <option value="none">No measurement</option>
-                  <option value="kg">Kilograms (kg)</option>
-                  <option value="g">Grams (g)</option>
-                  <option value="L">Litres (L)</option>
-                  <option value="ml">Millilitres (ml)</option>
-                  <option value="pcs">Pieces (pcs)</option>
-                  <option value="pack">Pack</option>
-                  <option value="pair">Pair</option>
-                  <option value="size">Size (S,M,L...)</option>
-                </select>
-              </label>
-              {prodForm.unit !== 'none' && (
-                <label>{prodForm.unit === 'size' ? 'SIZES - comma separated' : 'VALUE - e.g. 500'}
-                  <input
-                    value={prodForm.unit_value || ''}
-                    onChange={e=>setProdForm(f=>({...f, unit_value:e.target.value}))}
-                    placeholder={prodForm.unit === 'size' ? 'S,M,L,XL' : '500'}
-                    style={{width:'100%', padding:10, border:'2px solid #121212'}}
-                  />
-                </label>
-              )}
-            </div>
-
-            <div style={{border:'2px solid #121212', padding:12}}>
-              <div style={{fontSize:11, fontWeight:700, display:'flex', gap:10, alignItems:'center'}}>
-                <Toggle label="This product has different colours" checked={!!prodForm.has_colors} onChange={v=>setProdForm(f=>({...f, has_colors:v, colors: v ? f.colors : ''}))} />
-                🎨 THIS PRODUCT HAS DIFFERENT COLOURS
+            <section className="pf-card">
+              <h4>BASICS</h4>
+              <div className="pf-grid">
+                <label className="pf-field pf-full"><span>Product name *</span>
+                  <input required placeholder="e.g. Ceramic desk lamp" value={prodForm.name} onChange={e=>setProdForm(f=>({...f,name:e.target.value}))}/></label>
+                <label className="pf-field"><span>Category</span>
+                  <select value={prodForm.category} onChange={e=>setProdForm(f=>({...f,category:e.target.value}))}>{categoryOptions.filter(c=>c!=='All').map(c=><option key={c}>{c}</option>)}</select></label>
+                <label className="pf-field"><span>Price (ZAR) *</span>
+                  <input required type="number" step="0.01" min="0" inputMode="decimal" placeholder="0.00" value={prodForm.price} onChange={e=>setProdForm(f=>({...f,price:e.target.value}))}/></label>
+                <label className="pf-field"><span>Stock *</span>
+                  <input required type="number" min="0" inputMode="numeric" placeholder="0" value={prodForm.stock} onChange={e=>setProdForm(f=>({...f,stock:e.target.value}))}/></label>
+                <label className="pf-field pf-full"><span>Description</span>
+                  <textarea rows={4} placeholder="What makes it worth keeping?" value={prodForm.description} onChange={e=>setProdForm(f=>({...f,description:e.target.value}))}/></label>
               </div>
-              {prodForm.has_colors && (
-                <input
-                  value={prodForm.colors || ''}
-                  onChange={e=>setProdForm(f=>({...f, colors:e.target.value}))}
-                  placeholder="e.g. Black, White, Beige, Brown"
-                  style={{width:'100%', padding:10, border:'2px solid #121212', marginTop:8}}
-                />
-              )}
-              <small style={{fontSize:10, opacity:.6}}>Separate with commas. Leave off if product has 1 colour.</small>
-            </div>
+            </section>
 
+            <section className="pf-card">
+              <h4>PRICING &amp; VISIBILITY</h4>
+              <div className="pf-grid">
+                <div className="pf-toggle"><Toggle label="On sale" checked={!!prodForm.on_sale} onChange={v=>setProdForm(f=>({...f,on_sale:v}))}/><span><Tag size={12}/> ON SALE</span></div>
+                <label className="pf-field"><span>Sale price (ZAR)</span>
+                  <input type="number" step="0.01" min="0" inputMode="decimal" placeholder={prodForm.on_sale ? 'Sale price' : 'Turn on sale first'} value={prodForm.sale_price} onChange={e=>setProdForm(f=>({...f,sale_price:e.target.value}))} disabled={!prodForm.on_sale}/></label>
+                <div className="pf-toggle"><Toggle label="Bestseller" checked={!!prodForm.is_bestseller} onChange={v=>setProdForm(f=>({...f, is_bestseller: v ? 1 : 0}))}/><span>⭐ BESTSELLER</span></div>
+                <div className="pf-toggle"><Toggle label="Active" checked={!!prodForm.is_active} onChange={v=>setProdForm(f=>({...f,is_active:v}))}/><span>{prodForm.is_active ? 'ACTIVE · shown in shop' : 'HIDDEN · out of stock'}</span></div>
+              </div>
+            </section>
 
-            <div className="duo" style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:8}}>
-              <div style={{display:'flex', gap:10, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><Toggle label="On sale" checked={!!prodForm.on_sale} onChange={v=>setProdForm(f=>({...f,on_sale:v}))}/><span style={{fontSize:11, fontWeight:700}}><Tag size={12} style={{display:'inline'}}/> ON SALE</span></div>
-              <input type="number" step="0.01" placeholder="Sale price (if on sale)" value={prodForm.sale_price} onChange={e=>setProdForm(f=>({...f,sale_price:e.target.value}))} style={{height:44, border:'2px solid #121212', padding:'0 12px'}} disabled={!prodForm.on_sale}/>
+            <section className="pf-card">
+              <h4>OPTIONS</h4>
+              <div className="pf-grid">
+                <label className="pf-field"><span>Measured in</span>
+                  <select value={prodForm.unit || 'none'} onChange={e=>setProdForm(f=>({...f, unit:e.target.value}))}>
+                    <option value="none">No measurement</option>
+                    <option value="kg">Kilograms (kg)</option>
+                    <option value="g">Grams (g)</option>
+                    <option value="L">Litres (L)</option>
+                    <option value="ml">Millilitres (ml)</option>
+                    <option value="pcs">Pieces (pcs)</option>
+                    <option value="pack">Pack</option>
+                    <option value="pair">Pair</option>
+                    <option value="size">Size (S,M,L...)</option>
+                  </select></label>
+                {prodForm.unit !== 'none' && (
+                  <label className="pf-field"><span>{prodForm.unit === 'size' ? 'Sizes (comma separated)' : 'Value, e.g. 500'}</span>
+                    <input value={prodForm.unit_value || ''} onChange={e=>setProdForm(f=>({...f, unit_value:e.target.value}))} placeholder={prodForm.unit === 'size' ? 'S,M,L,XL' : '500'}/></label>
+                )}
+                <div className="pf-toggle pf-full"><Toggle label="This product has different colours" checked={!!prodForm.has_colors} onChange={v=>setProdForm(f=>({...f, has_colors:v, colors: v ? f.colors : ''}))}/><span>🎨 HAS DIFFERENT COLOURS</span></div>
+                {prodForm.has_colors && (
+                  <label className="pf-field pf-full"><span>Colours (comma separated)</span>
+                    <input value={prodForm.colors || ''} onChange={e=>setProdForm(f=>({...f, colors:e.target.value}))} placeholder="e.g. Black, White, Beige"/></label>
+                )}
+              </div>
+            </section>
+
+            <section className="pf-card">
+              <h4>PHOTOS</h4>
+              <p className="pf-hint">The main photo is the shop card. Up to 4 extras appear in the swipe gallery.</p>
+              <div className="pf-grid">
+                <label className="pf-field pf-full"><span>Main image URL *</span>
+                  <div className="pf-img">
+                    {prodForm.image_url ? <img src={prodForm.image_url} alt="" onError={e=>{e.currentTarget.style.visibility='hidden'}} onLoad={e=>{e.currentTarget.style.visibility='visible'}}/> : <i/>}
+                    <input required placeholder="https://..." value={prodForm.image_url} onChange={e=>setProdForm(f=>({...f,image_url:e.target.value}))}/>
+                  </div></label>
+                {[0,1,2,3].map(i=>(
+                  <label key={i} className="pf-field pf-full"><span>Extra image {i+1}</span>
+                    <div className="pf-img">
+                      {prodForm.images?.[i] ? <img src={prodForm.images[i]} alt="" onError={e=>{e.currentTarget.style.visibility='hidden'}} onLoad={e=>{e.currentTarget.style.visibility='visible'}}/> : <i/>}
+                      <input placeholder="https://... (optional)" value={prodForm.images?.[i]||''} onChange={e=>{
+                        const imgs=[...(prodForm.images||['','','',''])]; imgs[i]=e.target.value; setProdForm(f=>({...f,images:imgs}));
+                      }}/>
+                    </div></label>
+                ))}
+              </div>
+            </section>
+
+            <div className="pf-actions">
+              <button type="button" className="btn-ghost" onClick={resetProdForm}>{editingId ? 'CANCEL' : 'CLEAR'}</button>
+              <button type="submit" className="btn-black">{editingId ? 'SAVE CHANGES' : 'CREATE PRODUCT'}</button>
             </div>
-            <div style={{display:'flex', alignItems:'center', gap:10}}>
-              <Toggle label="Bestseller" checked={!!prodForm.is_bestseller} onChange={v=>setProdForm(f=>({...f, is_bestseller: v ? 1 : 0}))} />
-              <span style={{fontSize:12, fontWeight:700}}>⭐ BESTSELLER</span>
-            </div>
-            <div style={{display:'flex', gap:10, alignItems:'center', border:'2px solid #121212', padding:'0 10px', height:44}}><Toggle label="Active" checked={!!prodForm.is_active} onChange={v=>setProdForm(f=>({...f,is_active:v}))}/><span style={{fontSize:11, fontWeight:700}}>{prodForm.is_active ? 'ACTIVE (in stock)' : 'HIDDEN / OUT OF STOCK'}</span></div>
-            <input required placeholder="Image URL https://..." value={prodForm.image_url} onChange={e=>setProdForm(f=>({...f,image_url:e.target.value}))}/>
-            <label style={{fontSize:11, fontWeight:700, marginTop:4}}>EXTRA IMAGES (up to 4 more - total 5)</label>
-              {[0,1,2,3].map(i=>(
-                <input key={i} placeholder={`Extra image ${i+1} URL https://...`} value={prodForm.images?.[i]||''} onChange={e=>{
-                  const imgs=[...(prodForm.images||['','','',''])]; imgs[i]=e.target.value; setProdForm(f=>({...f,images:imgs}));
-                }} />
-              ))}
-            <textarea placeholder="Description" value={prodForm.description} onChange={e=>setProdForm(f=>({...f,description:e.target.value}))} style={{minHeight:80, border:'2px solid var(--ink)', padding:12, fontFamily:'Syne'}}/>
-              <button type="button" onClick={() => {
-                setEditingId(null);
-                setProdForm({name:'',category:'Tech',price:'',sale_price:'',is_bestseller:0,on_sale:false,stock:'',description:'',image_url:'',images:['','','',''],is_active:true,unit:'none',unit_value:'',colors:'',sizes:'',has_colors:false,has_sizes:false});
-              }} style={{height:44, border:'2px solid #121212', background:'#fff', fontWeight:800, cursor:'pointer'}}>CANCEL</button>
-              <button type="submit" className="btn-black full">{editingId ? 'SAVE CHANGES' : 'CREATE PRODUCT'}
-              </button>
           </form>
-          <div style={{display:'flex', flexDirection:'column', gap:8, maxHeight:'35vh', overflow:'auto', marginTop:12}}>
-            {products.map(p=><div key={p.id} className="admin-row" style={{opacity: isOutOfStock(p)?0.6:1}}>
-              <div style={{display:'flex', gap:10, alignItems:'center', flex:1, minWidth:0}}>
-                <img src={p.image_url} alt="" style={{width:48, height:48, objectFit:'cover', border:'1px solid var(--ink)', flexShrink:0}}/>
-                <div style={{minWidth:0}}>
-                  <b style={{display:'block', wordBreak:'break-word'}}>{p.name} {p.on_sale&&<span style={{background:'#F59E0B', color:'#fff', padding:'1px 5px', fontSize:8}}>SALE</span>} {isOutOfStock(p)&&<span style={{background:'#ff3b30', color:'#fff', padding:'1px 5px', fontSize:8}}>OUT</span>}</b>
-                  <small style={{display:'block', wordBreak:'break-word'}}>{p.category} • {p.on_sale?`${fmt(p.sale_price)} (was ${fmt(p.price)})`:fmt(p.price)} • Stock {p.stock} • {p.is_active?'Active':'Hidden'}</small>
+
+          <h4 className="pf-list-title">ALL PRODUCTS ({products.length})</h4>
+          <div className="pf-list">
+            {products.map(p=>(
+              <div key={p.id} className="pf-row" style={{opacity: isOutOfStock(p)?0.65:1}}>
+                <img src={p.image_url} alt=""/>
+                <div className="pf-info">
+                  <b>{p.name} {p.on_sale&&<span className="pf-badge sale">SALE</span>} {isOutOfStock(p)&&<span className="pf-badge out">OUT</span>}</b>
+                  <small>{p.category} • {p.on_sale?`${fmt(p.sale_price)} (was ${fmt(p.price)})`:fmt(p.price)} • Stock {p.stock} • {p.is_active?'Active':'Hidden'}</small>
+                </div>
+                {/* Hick's law: one main action (EDIT); the rest live behind MORE */}
+                <div className="pf-rowact">
+                  <button className="btn-ghost" style={{height:34, fontSize:10}} onClick={()=>startEdit(p)}>EDIT</button>
+                  <MoreMenu>
+                    <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>quickSaleToggle(p)}><Tag size={12}/> {p.on_sale?'REMOVE SALE':'SALE'}</button>
+                    <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>toggleStock(p)}><Archive size={12}/> {isOutOfStock(p)?'RESTOCK':'OUT'}</button>
+                    <button className="btn-ghost" style={{height:32, fontSize:10, background: p.is_bestseller ? '#121212' : undefined, color: p.is_bestseller ? '#fff' : undefined}} onClick={async()=>{
+                      await api(`/admin/products/${p.id}/bestseller`, {method:'PUT'});
+                      const rows = await api('/products');
+                      setProducts(rows);
+                    }}>{p.is_bestseller ? '★ BESTSELLER' : 'MAKE BESTSELLER'}</button>
+                    <HoldButton className="btn-black" style={{height:32, background:'#ff3b30', borderColor:'#ff3b30', fontSize:10}} onConfirm={()=>deleteProduct(p.id)}>HOLD TO DELETE</HoldButton>
+                  </MoreMenu>
                 </div>
               </div>
-              {/* Hick's law: one main action (EDIT); the rest live behind MORE */}
-              <div className="admin-actions" style={{display:'flex', gap:6, flexWrap:'wrap'}}>
-                <button className="btn-ghost" style={{height:32}} onClick={()=>startEdit(p)}>EDIT</button>
-                <MoreMenu>
-                  <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>quickSaleToggle(p)}><Tag size={12}/> {p.on_sale?'REMOVE SALE':'SALE'}</button>
-                  <button className="btn-ghost" style={{height:32, fontSize:10}} onClick={()=>toggleStock(p)}><Archive size={12}/> {isOutOfStock(p)?'RESTOCK':'OUT'}</button>
-                  <button onClick={async()=>{
-                    await api(`/admin/products/${p.id}/bestseller`, {method:'PUT'});
-                    const rows = await api('/products');
-                    setProducts(rows);
-                  }} style={{background: p.is_bestseller ? '#121212' : '#fff', color: p.is_bestseller ? '#fff' : '#121212', border:'1px solid #121212', padding:'6px 10px', fontSize:11, fontWeight:800, cursor:'pointer'}}>
-                    {p.is_bestseller ? '★ BESTSELLER' : 'MAKE BESTSELLER'}
-                  </button>
-                  <HoldButton className="btn-black" style={{height:32, background:'#ff3b30', borderColor:'#ff3b30', fontSize:10}} onConfirm={()=>deleteProduct(p.id)}>HOLD TO DELETE</HoldButton>
-                </MoreMenu>
-              </div>
-            </div>)}
+            ))}
           </div>
         </div>
       )}
