@@ -661,51 +661,6 @@ function useCraftEffects(){
   },[]);
 }
 
-// === FOCUS ENGINE ===
-const [focusReq,setFocusReq]=useState(null);
-// scrollSel = what to bring into view, focusSel = what to focus (null = don't focus)
-const requestFocus=(scrollSel, focusSel=scrollSel, block='start')=>setFocusReq({scrollSel,focusSel,block,n:Date.now()});
-
-useEffect(()=>{
-  if(!focusReq) return;
-  const raf=requestAnimationFrame(()=>{ // wait for React to paint the new content
-    document.querySelector(focusReq.scrollSel)?.scrollIntoView({behavior: prefersReduced()?'auto':'smooth', block: focusReq.block});
-    if(focusReq.focusSel) document.querySelector(focusReq.focusSel)?.focus?.({preventScroll:true});
-  });
-  return ()=>cancelAnimationFrame(raf);
-},[focusReq]);
-
-// Errors scroll themselves into view, so nobody presses PAY and sees nothing happen
-const setCheckoutError=(m)=>{ _setCheckoutError(m); if(m) requestFocus('#checkout-error',null,'center'); };
-const setVariantError=(m)=>{ _setVariantError(m); if(m) requestFocus(/size/i.test(m)?'#size-picker':'#colour-picker',null,'center'); };
-
-// Admin: switching tabs always starts at the top of the modal
-useEffect(()=>{
-  if(!adminOpen) return;
-  const m=document.querySelector('.wide-modal');
-  [m, m?.parentElement].forEach(el=>el?.scrollTo?.({top:0}));
-},[adminTab, adminOpen]);
-
-// New page = focus moves to the content (keyboard + screen readers), but never steals focus from a field being typed in
-const firstNav=useRef(true);
-useEffect(()=>{
-  if(firstNav.current){ firstNav.current=false; return; }
-  const a=document.activeElement;
-  if(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
-  document.querySelector('main')?.focus({preventScroll:true});
-},[selectedProduct?.id, activeTab, showAll]);
-
-// Close a modal/drawer = focus goes back to the button that opened it
-const lastFocus=useRef(null), stagedRef=useRef(false);
-useEffect(()=>{
-  const on=e=>{ if(!stagedRef.current) lastFocus.current=e.target; };
-  document.addEventListener('focusin',on);
-  return ()=>document.removeEventListener('focusin',on);
-},[]);
-useEffect(()=>{
-  if(!staged && lastFocus.current && document.contains(lastFocus.current)) lastFocus.current.focus?.({preventScroll:true});
-},[staged]);
-
 function App(){
  const [products,setProducts]=useState([]),[category,setCategory]=useState('All'),[search,setSearch]=useState(''),[cart,setCart]=useState([]),[cartOpen,setCartOpen]=useState(false),[checkoutOpen,setCheckoutOpen]=useState(false),[notice,setNotice]=useState(''),[loading,setLoading]=useState(true),[menuOpen,setMenuOpen]=useState(false),[accountOpen,setAccountOpen]=useState(false),[authMode,setAuthMode]=useState('login'),[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('uc_user')||'null')),[orders,setOrders]=useState([]),[adminOpen,setAdminOpen]=useState(false),[adminOrders,setAdminOrders]=useState([]),[adminUsers,setAdminUsers]=useState([]),[busy,setBusy]=useState(false),[selectedProduct,setSelectedProduct]=useState(null),[showAll,setShowAll]=useState(false);
  const [activeTab,setActiveTab]=useState('shop');
@@ -775,6 +730,7 @@ function App(){
  const scrollMemo = useRef(0);
  const productsRef = useRef([]);
  const selectedIdRef = useRef(null);
+ 
  const urlApplied = useRef(false);
  useCraftEffects();
 
@@ -1179,6 +1135,51 @@ useEffect(()=>{
  // Stage the focus: when a modal or drawer is open, the page behind steps back
  const staged = cartOpen || checkoutOpen || accountOpen || adminOpen || showTerms || forgotOpen || resetOpen || lightboxIdx!==null;
  stagedRef.current = staged;
+
+ // === FOCUS ENGINE ===
+const [focusReq,setFocusReq]=useState(null);
+// scrollSel = what to bring into view, focusSel = what to focus (null = don't focus)
+const requestFocus=(scrollSel, focusSel=scrollSel, block='start')=>setFocusReq({scrollSel,focusSel,block,n:Date.now()});
+
+useEffect(()=>{
+  if(!focusReq) return;
+  const raf=requestAnimationFrame(()=>{ // wait for React to paint the new content
+    document.querySelector(focusReq.scrollSel)?.scrollIntoView({behavior: prefersReduced()?'auto':'smooth', block: focusReq.block});
+    if(focusReq.focusSel) document.querySelector(focusReq.focusSel)?.focus?.({preventScroll:true});
+  });
+  return ()=>cancelAnimationFrame(raf);
+},[focusReq]);
+
+// Errors scroll themselves into view, so nobody presses PAY and sees nothing happen
+const setCheckoutError=(m)=>{ _setCheckoutError(m); if(m) requestFocus('#checkout-error',null,'center'); };
+const setVariantError=(m)=>{ _setVariantError(m); if(m) requestFocus(/size/i.test(m)?'#size-picker':'#colour-picker',null,'center'); };
+
+// Admin: switching tabs always starts at the top of the modal
+useEffect(()=>{
+  if(!adminOpen) return;
+  const m=document.querySelector('.wide-modal');
+  [m, m?.parentElement].forEach(el=>el?.scrollTo?.({top:0}));
+},[adminTab, adminOpen]);
+
+// New page = focus moves to the content (keyboard + screen readers), but never steals focus from a field being typed in
+const firstNav=useRef(true);
+useEffect(()=>{
+  if(firstNav.current){ firstNav.current=false; return; }
+  const a=document.activeElement;
+  if(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  document.querySelector('main')?.focus({preventScroll:true});
+},[selectedProduct?.id, activeTab, showAll]);
+
+// Close a modal/drawer = focus goes back to the button that opened it
+const lastFocus=useRef(null), stagedRef=useRef(false);
+useEffect(()=>{
+  const on=e=>{ if(!stagedRef.current) lastFocus.current=e.target; };
+  document.addEventListener('focusin',on);
+  return ()=>document.removeEventListener('focusin',on);
+},[]);
+useEffect(()=>{
+  if(!staged && lastFocus.current && document.contains(lastFocus.current)) lastFocus.current.focus?.({preventScroll:true});
+},[staged]);
 
  const analytics = useMemo(()=>{
    const todayStr = new Date().toISOString().slice(0,10);
