@@ -1993,7 +1993,6 @@ const itemsHtml = (o.items||[]).map(it=>`<tr><td>${it.name}${getVariantLabel(it)
         <a href="/?view=index" onClick={e=>{e.preventDefault(); openSaved();}}><Heart size={20} className="nav-ico"/> SAVED <b className="nav-count">{savedCount}</b></a>
         {hasOrders && <a href="/?view=track" onClick={e=>{e.preventDefault(); openTrack();}}><Truck size={20} className="nav-ico"/> TRACK ORDER</a>}
         <a href="#story" onClick={()=>setMenuOpen(false)}><FileText size={20} className="nav-ico"/> MANIFESTO</a>
-        <a href="#" onClick={e=>{e.preventDefault(); setMenuOpen(false); openCart();}}><ShoppingBag size={20} className="nav-ico"/> BAG <b className="nav-count">{count}</b></a>
       </nav>
     </div>
     <div className="header-right">
