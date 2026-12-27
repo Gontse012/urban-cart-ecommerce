@@ -1,0 +1,25 @@
+@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Jost:wght@300..700&display=swap');
+:root{--bg:#F4F3EE;--paper:#FBFAF6;--ink:#10231C;--line:#10231C;--gold:#B08D57;--gold-light:#E6D3AC;--muted:#69756E}
+body{font-family:'Jost',sans-serif}
+.header{background:rgba(244,243,238,.8)!important;border-bottom:1px solid var(--gold)!important}
+.ticker,.footer{background:var(--ink)}
+.hero-grid.hero-min .hero-manifesto h1{font-weight:400;font-optical-sizing:auto;letter-spacing:-.025em;line-height:.94!important}
+.shop-head h2,.manifesto h2,.product-view-right h1{font-weight:400;letter-spacing:-.015em;line-height:1}
+/* signature: the hero opens like a boutique doorway */
+.hero-grid.hero-min{animation:doorway 1.8s .15s cubic-bezier(.76,0,.18,1) both}
+@keyframes doorway{from{clip-path:inset(16% 34% 0 34% round 40vw 40vw 0 0)}to{clip-path:inset(0 0 0 0 round 0 0 36px 36px)}}
+/* arched display cases */
+.grid .card,.grid .card.big{border:1px solid rgba(16,35,28,.22);border-radius:180px 180px 6px 6px!important}
+.grid .card .card-img{border-radius:180px 180px 0 0!important}
+.grid .card .tag{top:auto;bottom:16px}
+.grid .card .card-heart{top:auto;right:12px;bottom:56px}
+.card-info{border-top:1px solid var(--gold);text-align:left}
+.btn-black,.btn-ghost,.btn-outline{border-radius:2px;border-width:1px}
+.manifesto{background:var(--ink);color:var(--paper);border:0}
+.manifesto h2,.manifesto p{color:var(--paper)}
+.coupon>div,.promo-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.coupon input{flex:1;width:auto}
+.coupon p{display:flex;justify-content:space-between;margin:8px 0 0;color:#166534}
+.promo-row{padding:12px;border:1px solid var(--line);border-radius:6px}
+.promo-row span{flex:1;min-width:160px}.promo-row small{display:block}
+@media(prefers-reduced-motion:reduce){.hero-grid.hero-min{animation:none}}
